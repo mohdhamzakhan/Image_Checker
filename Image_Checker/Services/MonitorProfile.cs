@@ -17,8 +17,15 @@ namespace Image_Checker.Services
         /// <summary>Folder pattern, segments separated by \ (e.g. yy\MM\dd, yyyy-MM-dd, yyyyMMdd).</summary>
         public string DateFormat { get; set; } = @"yy\MM\dd";
 
+        /// <summary>
+        /// true = the images arrive in ONE folder (no OK / NG sub-folders), so there is no actual label:
+        /// the system decides OK / NG / any other class. false (default) = the sub-folder name is the actual label.
+        /// </summary>
+        public bool FlatFolder { get; set; }
+
         [JsonIgnore]
-        public string LayoutText => UseDateFolders ? DateFormat : "(scan folder directly)";
+        public string LayoutText =>
+            (UseDateFolders ? DateFormat : "(scan folder directly)") + (FlatFolder ? "  - one folder" : "");
 
         /// <summary>The folder to watch on the given day.</summary>
         public string ResolveRoot(DateTime day) =>

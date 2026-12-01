@@ -66,7 +66,7 @@ namespace Image_Checker.WinForm
             var miReport = new ToolStripMenuItem("📈 Daily Report...");
             miReport.Click += (s, e) =>
             {
-                using var f = new DailyReportForm(_profiles);
+                using var f = new DailyReportForm(_profiles, predictionLogDir: PredictionLog.DefaultDir(_basePath));
                 f.ShowDialog(this);
             };
             menuFile.DropDownItems.Add(miReport);

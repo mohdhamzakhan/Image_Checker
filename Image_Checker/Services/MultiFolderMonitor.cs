@@ -40,7 +40,7 @@
                 try
                 {
                     var scorer = _scorerFactory(p);
-                    var monitor = new FolderImageMonitor(p.FolderPath);
+                    var monitor = new FolderImageMonitor(p.FolderPath, allowRootFiles: p.FlatFolder);
                     var profile = p;
                     monitor.Log += msg => Log?.Invoke(profile, msg);
                     monitor.Start();

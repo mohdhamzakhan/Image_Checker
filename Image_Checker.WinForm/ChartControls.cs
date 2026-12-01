@@ -11,6 +11,7 @@ namespace Image_Checker.WinForm
     public sealed class PieChartControl : Control
     {
         public string Title { get; private set; } = "";
+        public string EmptyText { get; set; } = "No data for this day";
         private List<Slice> _slices = new();
 
         public PieChartControl()
@@ -38,7 +39,7 @@ namespace Image_Checker.WinForm
                 g.DrawString(Title, titleFont, Brushes.Black, 12, 8);
 
             double total = _slices.Sum(s => s.Value);
-            if (total <= 0) { ChartText.Centered(g, Size, "No data for this day"); return; }
+            if (total <= 0) { ChartText.Centered(g, Size, EmptyText); return; }
 
             const int top = 44, bottomPad = 16;
             int size = Math.Min(Height - top - bottomPad, (int)(Width * 0.5));
@@ -193,6 +194,116 @@ namespace Image_Checker.WinForm
                 }
             }
             g.DrawLine(Pens.Gray, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
+        }
+    }
+
+    /// <summary>Actual (rows, the folder) against predicted (columns, the system). Green = right, amber = false alarm, red = critical miss.</summary>
+    public sealed class ConfusionMatrixControl : Control
+    {
+        private string _title = "", _subtitle = "", _message = "";
+        private string[] _classes = Array.Empty<string>();
+        private int[,] _n = new int[0, 0];
+
+        public ConfusionMatrixControl()
+        {
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            BackColor = Color.White;
+        }
+
+        public void SetMessage(string title, string message)
+        {
+            _title = title;
+            _subtitle = "";
+            _message = message;
+            _classes = Array.Empty<string>();
+            Invalidate();
+        }
+
+        public void SetData(string title, string subtitle, IList<string> classes, Func<string, string, int> count)
+        {
+            _title = title;
+            _subtitle = subtitle;
+            _message = "";
+            _classes = classes.ToArray();
+            _n = new int[_classes.Length, _classes.Length];
+            for (int r = 0; r < _classes.Length; r++)
+                for (int c = 0; c < _classes.Length; c++)
+                    _n[r, c] = count(_classes[r], _classes[c]);
+            Invalidate();
+        }
+
+        private Color CellColor(int r, int c)
+        {
+            if (_n[r, c] == 0) return Color.FromArgb(248, 248, 248);
+            if (r == c) return Color.FromArgb(214, 238, 216);
+            if (_classes[r] == "OK" && _classes[c] == "NG") return Color.FromArgb(255, 230, 185);   // false alarm
+            if (_classes[r] == "NG" && _classes[c] == "OK") return Color.FromArgb(248, 205, 205);   // critical miss
+            return Color.FromArgb(230, 230, 230);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            using (var titleFont = new Font("Segoe UI", 11f, FontStyle.Bold))
+                g.DrawString(_title, titleFont, Brushes.Black, 12, 8);
+            using (var subFont = new Font("Segoe UI", 9f))
+                g.DrawString(_subtitle, subFont, Brushes.DimGray, 12, 30);
+
+            if (_classes.Length == 0)
+            {
+                using var font = new Font("Segoe UI", 10f);
+                using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                g.DrawString(_message.Length > 0 ? _message : "No data", font, Brushes.Gray,
+                             new RectangleF(16, 50, Width - 32, Height - 66), fmt);
+                return;
+            }
+
+            int n = _classes.Length;
+            const int left = 12, top = 56, rightPad = 12, bottomPad = 12, headerH = 28;
+            int headerW = Math.Min(90, (Width - left - rightPad) / 4);
+            float cellW = (Width - left - rightPad - headerW) / (float)n;
+            float cellH = Math.Min(72f, (Height - top - bottomPad - headerH) / (float)n);
+            if (cellW < 30 || cellH < 24) return;
+
+            using var head = new Font("Segoe UI", 9f, FontStyle.Bold);
+            using var num = new Font("Segoe UI", 10f, FontStyle.Bold);
+            using var small = new Font("Segoe UI", 8f);
+            using var center = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+
+            g.DrawString("Actual \\ Predicted", small, Brushes.Gray, new RectangleF(left, top, headerW, headerH), center);
+            for (int c = 0; c < n; c++)
+                g.DrawString(_classes[c], head, Brushes.Black,
+                             new RectangleF(left + headerW + c * cellW, top, cellW, headerH), center);
+
+            for (int r = 0; r < n; r++)
+            {
+                float y = top + headerH + r * cellH;
+                g.DrawString(_classes[r], head, Brushes.Black, new RectangleF(left, y, headerW, cellH), center);
+
+                int rowTotal = 0;
+                for (int c = 0; c < n; c++) rowTotal += _n[r, c];
+
+                for (int c = 0; c < n; c++)
+                {
+                    var rect = new RectangleF(left + headerW + c * cellW, y, cellW, cellH);
+                    using (var brush = new SolidBrush(CellColor(r, c))) g.FillRectangle(brush, rect);
+                    g.DrawRectangle(Pens.White, rect.X, rect.Y, rect.Width, rect.Height);
+
+                    string text = _n[r, c].ToString("N0");
+                    if (cellH >= 44 && rowTotal > 0) text += "\n" + (_n[r, c] * 100.0 / rowTotal).ToString("0.#") + "%";
+                    g.DrawString(text, num, Brushes.Black, rect, center);
+                }
+            }
         }
     }
 

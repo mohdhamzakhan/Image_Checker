@@ -38,17 +38,19 @@ namespace Image_Checker.Services
         private volatile bool _folderReachable = true;
         private volatile bool _disposed;
         private bool _started;
+        private readonly bool _allowRootFiles;
 
         /// <summary>Diagnostic messages (raised on background threads).</summary>
         public event Action<string>? Log;
 
-        public FolderImageMonitor(string root, int scanIntervalMs = 5000)
+        public FolderImageMonitor(string root, int scanIntervalMs = 5000, bool allowRootFiles = false)
         {
             if (string.IsNullOrWhiteSpace(root))
                 throw new ArgumentException("Folder is required.", nameof(root));
 
             _root = TrimSep(Path.GetFullPath(root));
             _scanIntervalMs = Math.Max(200, scanIntervalMs);
+            _allowRootFiles = allowRootFiles;
         }
 
         // ── Status for the UI ────────────────────────────────────────────
@@ -310,7 +312,7 @@ namespace Image_Checker.Services
                 return false;
 
             var parent = Path.GetDirectoryName(fullPath);
-            if (string.IsNullOrEmpty(parent) || PathsEqual(parent, _root))
+            if (!_allowRootFiles && (string.IsNullOrEmpty(parent) || PathsEqual(parent, _root)))
             {
                 bool first;
                 lock (_lock) first = _rootIgnoredPaths.Add(fullPath);

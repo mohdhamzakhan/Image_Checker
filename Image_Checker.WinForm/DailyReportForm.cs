@@ -5,8 +5,8 @@ namespace Image_Checker.WinForm
 {
     /// <summary>
     /// Pick a shift date and a shift (A, B, C, all shifts, calendar day) and see how many images were scanned:
-    /// OK / NG split, a second pie (shifts, sources or parts) and scans per hour.
-    /// Data comes from the monitored date folders or from inspection_log.csv.
+    /// what the folders say (actual), what the system predicted, the confusion matrix, false alarms and
+    /// critical misses, plus scans per hour.
     /// </summary>
     public class DailyReportForm : Form
     {
@@ -22,6 +22,7 @@ namespace Image_Checker.WinForm
         private static readonly Color[] Palette = { Blue, Purple, Teal, Color.FromArgb(121, 85, 72), Amber, Grey };
 
         private readonly List<MonitorProfile> _profiles;
+        private readonly string? _predictionDir;
         private CancellationTokenSource? _cts;
         private int _loadId;
 
@@ -31,21 +32,27 @@ namespace Image_Checker.WinForm
         private readonly Panel pnlMonitor = new(), pnlLog = new();
         private readonly Label lblTitle = new(), lblStatus = new(), lblHint = new();
         private readonly Label lblTotal = new(), lblOk = new(), lblNg = new(), lblOther = new(), lblExtra = new();
+        private readonly Label lblPredTotal = new(), lblPredOk = new(), lblPredNg = new(), lblFalse = new(), lblMiss = new();
         private readonly Label capExtra = new();
         private readonly ProgressBar progress = new();
-        private readonly PieChartControl pieResult = new(), pieSecond = new();
+        private readonly PieChartControl pieActual = new(), piePredicted = new(), pieSecond = new();
+        private readonly ConfusionMatrixControl matrix = new();
         private readonly StackedBarChartControl barHours = new();
         private TableLayoutPanel _report = null!;
         private Button btnShow = null!, btnBrowse = null!, btnSave = null!, btnClose = null!;
 
-        public DailyReportForm(IEnumerable<MonitorProfile> profiles, string? inspectionLogPath = null)
+        /// <param name="inspectionLogPath">Optional inspection_log.csv of the inspection app.</param>
+        /// <param name="predictionLogDir">Folder written by PredictionLog (what the system predicted).</param>
+        public DailyReportForm(IEnumerable<MonitorProfile> profiles, string? inspectionLogPath = null,
+                               string? predictionLogDir = null)
         {
             _profiles = profiles?.ToList() ?? new List<MonitorProfile>();
+            _predictionDir = predictionLogDir;
 
             Text = "Daily scan report";
             Font = new Font("Segoe UI", 9f);
-            MinimumSize = new Size(1000, 700);
-            Size = new Size(1250, 820);
+            MinimumSize = new Size(1000, 640);
+            Size = new Size(1300, 880);
             StartPosition = FormStartPosition.CenterParent;
 
             BuildLayout();
@@ -191,55 +198,91 @@ namespace Image_Checker.WinForm
             return grp;
         }
 
-        /// <summary>Title, summary cards and charts: this panel is what "Save picture" captures.</summary>
+        /// <summary>
+        /// Title, two rows of figure cards (actual / predicted) and the charts. The panel scrolls on small screens,
+        /// and "Save picture" captures all of it.
+        /// </summary>
         private Control BuildReport()
         {
             _report = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3,
+                RowCount = 6,
                 BackColor = Color.White,
                 Padding = new Padding(Inner)
             };
-            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            _report.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // title
+            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // heading actual
+            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // cards actual
+            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // heading predicted
+            _report.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // cards predicted
+            _report.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // charts
 
             lblTitle.AutoSize = true;
             lblTitle.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
             lblTitle.Margin = new Padding(0, 0, 0, Inner);
             lblTitle.Text = "Daily scan report";
 
-            var cards = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 1 };
-            for (int i = 0; i < 5; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
-            var capTotal = new Label(); var capOk = new Label(); var capNg = new Label(); var capOther = new Label();
-            cards.Controls.Add(Card(lblTotal, capTotal, "Scanned", Blue), 0, 0);
-            cards.Controls.Add(Card(lblOk, capOk, "OK", Green), 1, 0);
-            cards.Controls.Add(Card(lblNg, capNg, "NG", Red), 2, 0);
-            cards.Controls.Add(Card(lblOther, capOther, "Other (CHECK, ERROR...)", Amber), 3, 0);
-            cards.Controls.Add(Card(lblExtra, capExtra, "-", Grey), 4, 0);
+            var cardsActual = CardRow();
+            cardsActual.Controls.Add(Card(lblTotal, new Label(), "Scanned (images in the folders)", Blue), 0,0);
+            cardsActual.Controls.Add(Card(lblOk, new Label(), "Actual OK", Green), 1, 0);
+            cardsActual.Controls.Add(Card(lblNg, new Label(), "Actual NG", Red), 2, 0);
+            cardsActual.Controls.Add(Card(lblOther, new Label(), "Other folders", Amber), 3, 0);
+            cardsActual.Controls.Add(Card(lblExtra, capExtra, "-", Grey), 4, 0);
 
-            var charts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
-            charts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            charts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            charts.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
-            charts.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
-            foreach (Control c in new Control[] { pieResult, pieSecond, barHours })
+            var cardsPred = CardRow();
+            cardsPred.Controls.Add(Card(lblPredTotal, new Label(), "Checked by the system", Blue), 0, 0);
+            cardsPred.Controls.Add(Card(lblPredOk, new Label(), "Predicted OK", Green), 1, 0);
+            cardsPred.Controls.Add(Card(lblPredNg, new Label(), "Predicted NG", Red), 2, 0);
+            cardsPred.Controls.Add(Card(lblFalse, new Label(), "False alarms (actual OK, predicted NG)", Amber), 3, 0);
+            cardsPred.Controls.Add(Card(lblMiss, new Label(), "Critical misses (actual NG, predicted OK)", Red), 4, 0);
+
+            var charts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2 };
+            charts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            charts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            charts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+            charts.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            charts.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            foreach (Control c in new Control[] { pieActual, piePredicted, matrix, barHours, pieSecond })
             {
                 c.Dock = DockStyle.Fill;
                 c.Margin = new Padding(0, 0, Inner, Inner);
             }
-            charts.Controls.Add(pieResult, 0, 0);
-            charts.Controls.Add(pieSecond, 1, 0);
+            charts.Controls.Add(pieActual, 0, 0);
+            charts.Controls.Add(piePredicted, 1, 0);
+            charts.Controls.Add(matrix, 2, 0);
             charts.Controls.Add(barHours, 0, 1);
             charts.SetColumnSpan(barHours, 2);
+            charts.Controls.Add(pieSecond, 2, 1);
 
             _report.Controls.Add(lblTitle, 0, 0);
-            _report.Controls.Add(cards, 0, 1);
-            _report.Controls.Add(charts, 0, 2);
-            return _report;
+            _report.Controls.Add(SectionLabel("ACTUAL  -  what the OK / NG folders say"), 0, 1);
+            _report.Controls.Add(cardsActual, 0, 2);
+            _report.Controls.Add(SectionLabel("SYSTEM  -  what the model predicted (from the prediction log)"), 0, 3);
+            _report.Controls.Add(cardsPred, 0, 4);
+            _report.Controls.Add(charts, 0, 5);
+
+            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, AutoScrollMinSize = new Size(1000, 780) };
+            scroll.Controls.Add(_report);
+            return scroll;
         }
+
+        private static TableLayoutPanel CardRow()
+        {
+            var cards = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = false, ColumnCount = 5, RowCount = 1 };
+            for (int i = 0; i < 5; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,20));
+            return cards;
+        }
+
+        private static Label SectionLabel(string text) => new()
+        {
+            Text = text,
+            AutoSize = true,
+            ForeColor = Grey,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Margin = new Padding(0, Inner, 0, 4)
+        };
 
         private Control BuildFooter()
         {
@@ -314,18 +357,19 @@ namespace Image_Checker.WinForm
             var p = new Panel
             {
                 Dock = DockStyle.Fill,
-                Height = 88,
+                Height = 66,
                 BackColor = Color.FromArgb(244, 247, 250),
                 Margin = new Padding(0, 0, Inner, Inner),
-                Padding = new Padding(12, 8, 12, 8)
+                Padding = new Padding(10, 6, 10, 6)
             };
             value.AutoSize = true;
             value.Dock = DockStyle.Top;
-            value.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
+            value.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
             value.ForeColor = accent;
             value.Text = "-";
             caption.AutoSize = true;
             caption.Dock = DockStyle.Bottom;
+            caption.Font = new Font("Segoe UI", 8.5f);
             caption.ForeColor = Color.DimGray;
             caption.Text = captionText;
             p.Controls.Add(value);
@@ -363,6 +407,7 @@ namespace Image_Checker.WinForm
             var kind = (ShiftKind)Math.Max(0, cmbShift.SelectedIndex);
             var (start, end, title) = Shifts.Window(day, kind);
             bool splitByShift = kind == ShiftKind.All || kind == ShiftKind.CalendarDay;
+            var sourceNames = new HashSet<string>(profiles.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
 
             if (folders && profiles.Count == 0)
             {
@@ -407,7 +452,9 @@ namespace Image_Checker.WinForm
                     var scans = new List<DayScan>();
                     for (var d = start.Date; d < end && d <= DateTime.Today; d = d.AddDays(1))
                         scans.Add(DailyStatsReader.ScanDay(profiles, d, Report, ct));
-                    return DailyStatsReader.Build(scans, start, end, title, splitByShift);
+                    var built = DailyStatsReader.Build(scans, start, end, title, splitByShift);
+                    built.Prediction = DailyStatsReader.ReadPredictions(_predictionDir, start, end, sourceNames);
+                    return built;
                 }, ct);
 
                 if (id != _loadId) return;     // a newer request is already running
@@ -438,11 +485,18 @@ namespace Image_Checker.WinForm
             lblOk.Text = Describe(ok, total);
             lblNg.Text = Describe(ng, total);
             lblOther.Text = s.Other.ToString("N0");
+
+            // everything in one folder: there is no actual label, so only the system's answers can be counted
+            bool noActual = folders && total > 0 && s.Count("OK") == 0 && s.Count("NG") == 0
+                            && s.Count("(not classified)") == total;
+            if (noActual) { lblOk.Text = "n/a"; lblNg.Text = "n/a"; lblOther.Text = "-"; }
+            pieActual.EmptyText = noActual
+                ? "The images are not sorted into OK / NG folders,\nso there is no actual label."
+                : "No data for this day";
             if (folders)
             {
-                capExtra.Text = "Active sources";
+                capExtra.Text = s.SecondaryTitle.Contains("shift") ? "Shifts with scans" : "Active sources";
                 lblExtra.Text = s.Secondary.Count.ToString();
-                if (s.SecondaryTitle.Contains("shift")) { capExtra.Text = "Shifts with scans"; }
             }
             else
             {
@@ -469,9 +523,11 @@ namespace Image_Checker.WinForm
             int Rank(string name) => name.Equals("OK", StringComparison.OrdinalIgnoreCase) ? 0
                                    : name.Equals("NG", StringComparison.OrdinalIgnoreCase) ? 1 : 2;
 
-            pieResult.SetData("Scan results",
-                s.Results.OrderBy(kv => Rank(kv.Key)).ThenBy(kv => kv.Key)
-                         .Select(kv => new Slice(kv.Key, kv.Value, Pick(kv.Key))));
+            pieActual.SetData(noActual ? "Actual (none)" : folders ? "Actual (folder name)" : "Scan results",
+                noActual
+                    ? Enumerable.Empty<Slice>()
+                    : s.Results.OrderBy(kv => Rank(kv.Key)).ThenBy(kv => kv.Key)
+                               .Select(kv => new Slice(kv.Key, kv.Value, Pick(kv.Key))));
 
             var second = s.SecondaryTitle.Contains("shift")
                 ? s.Secondary.OrderBy(kv => kv.Key)
@@ -485,13 +541,71 @@ namespace Image_Checker.WinForm
                 new BarSeries("Other", Amber, s.OtherPerBucket)
             });
 
+            string predictionNote = RenderPredictions(s, folders, Pick, Rank);
+
             lblStatus.ForeColor = Grey;
             lblStatus.Text = (total == 0 ? "No scans found in this period." : $"{total:N0} scans.") +
+                             (predictionNote.Length > 0 ? "  " + predictionNote : "") +
                              (s.Note.Length > 0 ? "  " + s.Note : "");
+        }
+
+        /// <summary>Fills the "system" cards, the predicted pie and the matrix. Returns a note for the status line.</summary>
+        private string RenderPredictions(DayStats s, bool folders, Func<string, Color> pick, Func<string, int> rank)
+        {
+            var ps = s.Prediction;
+            if (!folders || ps == null || ps.AllChecked == 0)
+            {
+                foreach (var l in new[] { lblPredTotal, lblPredOk, lblPredNg, lblFalse, lblMiss }) l.Text = "-";
+                piePredicted.SetData("Predicted (system)", Enumerable.Empty<Slice>());
+                matrix.SetMessage("Actual vs predicted",
+                    folders
+                        ? "No prediction log for this period.\nPredictions are saved while Monitor Folder is running."
+                        : "Not available for the inspection log: it has no actual labels.");
+                return folders ? "No predictions were saved in this period." : "";
+            }
+
+            int all = ps.AllChecked;
+            lblPredTotal.Text = all.ToString("N0");
+            lblPredOk.Text = Describe(ps.PredictedTotal("OK"), all);
+            lblPredNg.Text = Describe(ps.PredictedTotal("NG"), all);
+
+            piePredicted.SetData("Predicted (system)",
+                ps.PredictedTotals().OrderBy(kv => rank(kv.Key)).ThenBy(kv => kv.Key)
+                  .Select(kv => new Slice(kv.Key, kv.Value, pick(kv.Key))));
+
+            string note;
+            if (ps.Total == 0)   // nothing had a folder label
+            {
+                lblFalse.Text = "n/a";
+                lblMiss.Text = "n/a";
+                matrix.SetMessage("Actual vs predicted",
+                    "No actual labels in this period: the images are not sorted into OK / NG folders, " +
+                    "so there is nothing to compare. The system's answers are shown on the left.");
+                note = "No actual labels: only the system's answers are counted.";
+            }
+            else
+            {
+                int actualOk = ps.ActualTotal("OK"), actualNg = ps.ActualTotal("NG");
+                lblFalse.Text = DescribeOf(ps.FalseAlarms, actualOk, "of OK");
+                lblMiss.Text = DescribeOf(ps.CriticalMisses, actualNg, "of NG");
+                double agreement = ps.Correct * 100.0 / ps.Total;
+                matrix.SetData("Actual vs predicted",
+                    $"agreement {agreement:0.##}%  ({ps.Correct:N0} of {ps.Total:N0} with a folder label)",
+                    ps.Classes(), ps.Count);
+                note = "";
+            }
+
+            string coverage = s.Total > 0
+                ? $"Prediction log covers {all:N0} of {s.Total:N0} images ({all * 100.0 / s.Total:0.#}%)."
+                : "";
+            return (note + " " + coverage).Trim();
         }
 
         private static string Describe(int count, int total) =>
             total > 0 ? $"{count:N0}  ({count * 100.0 / total:0.#}%)" : count.ToString("N0");
+
+        private static string DescribeOf(int count, int denominator, string of) =>
+            denominator > 0 ? $"{count:N0}  ({count * 100.0 / denominator:0.##}% {of})" : count.ToString("N0");
 
         private void SavePicture()
         {
@@ -499,7 +613,7 @@ namespace Image_Checker.WinForm
             {
                 Title = "Save the report as a picture",
                 Filter = "PNG image (*.png)|*.png",
-                FileName = $"daily_report_{dtpDay.Value:yyyyMMdd}_{cmbShift.Text.Split(' ')[0]}{(cmbShift.Text.StartsWith("Shift") ? cmbShift.Text.Split(' ')[1] : "")}.png"
+                FileName = $"daily_report_{dtpDay.Value:yyyyMMdd}_{ShiftFileTag()}.png"
             };
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
@@ -515,6 +629,15 @@ namespace Image_Checker.WinForm
                 Warn("Could not save the picture:\n\n" + ex.Message);
             }
         }
+
+        private string ShiftFileTag() => (ShiftKind)Math.Max(0, cmbShift.SelectedIndex) switch
+        {
+            ShiftKind.A => "ShiftA",
+            ShiftKind.B => "ShiftB",
+            ShiftKind.C => "ShiftC",
+            ShiftKind.CalendarDay => "CalendarDay",
+            _ => "AllShifts"
+        };
 
         private void Warn(string text) =>
             MessageBox.Show(this, text, "Daily report", MessageBoxButtons.OK, MessageBoxIcon.Warning);

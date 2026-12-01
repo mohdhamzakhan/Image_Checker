@@ -12,6 +12,7 @@ namespace Image_Checker.WinForm
         private readonly ComboBox cmbFormat = new();
         private readonly Label lblPreview = new();
         private readonly Button btnBrowseFolder = new(), btnBrowseModel = new(), btnOk = new(), btnCancel = new();
+        private readonly CheckBox chkFlat = new();
 
         public MonitorProfile Result => _work;
 
@@ -64,7 +65,7 @@ namespace Image_Checker.WinForm
 
             // ── Group 2: date folders ────────────────────────────────
             var grpDate = new GroupBox { Text = "Folder layout", Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(InnerPad) };
-            var tblDate = NewTable(3, 2);
+            var tblDate = NewTable(4, 2);
             tblDate.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
             tblDate.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 78));
 
@@ -74,6 +75,12 @@ namespace Image_Checker.WinForm
             chkDate.CheckedChanged += (_, _) => { cmbFormat.Enabled = chkDate.Checked; UpdatePreview(); };
             tblDate.Controls.Add(chkDate, 0, 0);
             tblDate.SetColumnSpan(chkDate, 2);
+
+            chkFlat.Text = "Images arrive in ONE folder (no OK / NG sub-folders): the system decides";
+            chkFlat.AutoSize = true;
+            chkFlat.Margin = new Padding(0, InnerPad, 0, 0);
+            tblDate.Controls.Add(chkFlat, 0, 3);
+            tblDate.SetColumnSpan(chkFlat, 2);
 
             cmbFormat.DropDownStyle = ComboBoxStyle.DropDown;     // presets, but the user can type any format
             cmbFormat.Items.AddRange(DateFolderFormat.Presets);
@@ -153,6 +160,7 @@ namespace Image_Checker.WinForm
             txtName.Text = _work.Name;
             txtFolder.Text = _work.FolderPath;
             txtModel.Text = _work.ModelPath;
+            chkFlat.Checked = _work.FlatFolder;
             chkDate.Checked = _work.UseDateFolders;
             cmbFormat.Text = string.IsNullOrWhiteSpace(_work.DateFormat) ? @"yy\MM\dd" : _work.DateFormat;
             cmbFormat.Enabled = chkDate.Checked;
@@ -223,6 +231,7 @@ namespace Image_Checker.WinForm
             _work.ModelPath = txtModel.Text.Trim();
             _work.UseDateFolders = chkDate.Checked;
             _work.DateFormat = cmbFormat.Text.Trim();
+            _work.FlatFolder = chkFlat.Checked;
             DialogResult = DialogResult.OK;
         }
 

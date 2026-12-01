@@ -56,6 +56,9 @@ namespace Image_Checker.WinForm
         public int Overrides;
         public string Note = "";
 
+        /// <summary>What the system predicted versus the folder (actual), from the prediction log. Null = not read.</summary>
+        public PredictionStats? Prediction;
+
         private DateTime _firstBucket;
 
         public int Total => Results.Values.Sum();
@@ -86,6 +89,76 @@ namespace Image_Checker.WinForm
             if (result == "OK") OkPerBucket[b] += count;
             else if (result == "NG") NgPerBucket[b] += count;
             else OtherPerBucket[b] += count;
+        }
+    }
+
+    /// <summary>Counts of (actual = folder, predicted = system answer) pairs for a time window.</summary>
+    public sealed class PredictionStats
+    {
+        /// <summary>(actual, predicted) pairs of images that HAVE an actual label (a class folder).</summary>
+        public Dictionary<(string Actual, string Predicted), int> Pairs = new();
+        public int Total;
+
+        /// <summary>Predicted label to count, for images with NO actual label (everything arrives in one folder).</summary>
+        public Dictionary<string, int> Unlabeled = new(StringComparer.Ordinal);
+        public int UnlabeledTotal;
+
+        /// <summary>Every image the system checked, with or without an actual label.</summary>
+        public int AllChecked => Total + UnlabeledTotal;
+
+        private static string Norm(string s)
+        {
+            s = (s ?? "").Trim().Trim('"');
+            if (s.Equals("OK", StringComparison.OrdinalIgnoreCase)) return "OK";
+            if (s.Equals("NG", StringComparison.OrdinalIgnoreCase)) return "NG";
+            return s;
+        }
+
+        public void Add(string actual, string predicted)
+        {
+            string a = Norm(actual), p = Norm(predicted);
+            if (a.Length == 0)   // no folder label: only the system's answer is known
+            {
+                Unlabeled[p] = Unlabeled.TryGetValue(p, out var u) ? u + 1 : 1;
+                UnlabeledTotal++;
+                return;
+            }
+            var key = (a, p);
+            Pairs[key] = Pairs.TryGetValue(key, out var n) ? n + 1 : 1;
+            Total++;
+        }
+
+        public int Count(string actual, string predicted) => Pairs.TryGetValue((actual, predicted), out var n) ? n : 0;
+        public int ActualTotal(string actual) => Pairs.Where(kv => kv.Key.Actual == actual).Sum(kv => kv.Value);
+        public int PredictedTotal(string predicted) =>
+            Pairs.Where(kv => kv.Key.Predicted == predicted).Sum(kv => kv.Value) +
+            (Unlabeled.TryGetValue(predicted, out var u) ? u : 0);
+
+        /// <summary>The folder says OK, the system said NG.</summary>
+        public int FalseAlarms => Count("OK", "NG");
+
+        /// <summary>The folder says NG, the system said OK.</summary>
+        public int CriticalMisses => Count("NG", "OK");
+
+        public int Correct => Pairs.Where(kv => kv.Key.Actual == kv.Key.Predicted).Sum(kv => kv.Value);
+
+        public Dictionary<string, int> PredictedTotals()
+        {
+            var d = Pairs.GroupBy(kv => kv.Key.Predicted).ToDictionary(g => g.Key, g => g.Sum(kv => kv.Value));
+            foreach (var kv in Unlabeled) d[kv.Key] = d.TryGetValue(kv.Key, out var n) ? n + kv.Value : kv.Value;
+            return d;
+        }
+
+        /// <summary>All class names that appear, OK and NG first.</summary>
+        public List<string> Classes()
+        {
+            var all = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var k in Pairs.Keys) { all.Add(k.Actual); all.Add(k.Predicted); }
+            var list = new List<string>();
+            if (all.Remove("OK")) list.Add("OK");
+            if (all.Remove("NG")) list.Add("NG");
+            list.AddRange(all.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+            return list;
         }
     }
 
@@ -151,7 +224,7 @@ namespace Image_Checker.WinForm
                                        DayScan scan, Action<int>? progress, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            string cls = isRoot ? "(no class folder)" : dir.Name;
+            string cls = isRoot ? "(not classified)" : dir.Name;
 
             try
             {
@@ -203,6 +276,40 @@ namespace Image_Checker.WinForm
             if (end > DateTime.Now) notes.Add("Still running: figures until " + DateTime.Now.ToString("HH:mm") + ".");
             stats.Note = string.Join("  ", notes.Distinct());
             return stats;
+        }
+
+        /// <summary>
+        /// Reads prediction_log\yyyy-MM-dd.csv files for the window (a shift can span two files) and counts
+        /// (actual folder, predicted label) pairs. sources = monitor source names to include (null = all).
+        /// </summary>
+        public static PredictionStats ReadPredictions(string? dir, DateTime start, DateTime end, ISet<string>? sources)
+        {
+            var ps = new PredictionStats();
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return ps;
+
+            for (var d = start.Date; d < end; d = d.AddDays(1))
+            {
+                string file = Path.Combine(dir, d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
+                if (!File.Exists(file)) continue;
+                try
+                {
+                    using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var reader = new StreamReader(fs);
+                    reader.ReadLine();   // header
+                    string? line;
+                    while ((line = reader.ReadLine()) != null)
+                    {
+                        var f = SplitCsv(line);   // Timestamp,Source,Actual,Predicted,Confidence,Image
+                        if (f.Count < 4) continue;
+                        if (!DateTime.TryParse(f[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) continue;
+                        if (t < start || t >= end) continue;
+                        if (sources != null && !sources.Contains(f[1])) continue;
+                        ps.Add(f[2], f[3]);
+                    }
+                }
+                catch (IOException) { }
+            }
+            return ps;
         }
 
         /// <summary>Reads Results\inspection_log.csv written by the inspection app.</summary>
