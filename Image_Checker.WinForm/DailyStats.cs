@@ -279,35 +279,44 @@ namespace Image_Checker.WinForm
         }
 
         /// <summary>
-        /// Reads prediction_log\yyyy-MM-dd.csv files for the window (a shift can span two files) and counts
-        /// (actual folder, predicted label) pairs. sources = monitor source names to include (null = all).
+        /// Reads the main app's PredictionHistory\&lt;source&gt;\yyyy-MM-dd.csv files for the window (a shift can span
+        /// two days) and counts (actual folder, predicted label) pairs.
+        /// Columns: Timestamp,Source,FileName,ImagePath,ActualLabel,PredictedLabel,Confidence,Verdict,...
+        /// An empty ActualLabel (one-folder source) is counted as "no actual label".
         /// </summary>
-        public static PredictionStats ReadPredictions(string? dir, DateTime start, DateTime end, ISet<string>? sources)
+        public static PredictionStats ReadPredictions(string? rootDir, IEnumerable<string> sourceNames,
+                                                      DateTime start, DateTime end)
         {
             var ps = new PredictionStats();
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return ps;
+            if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir)) return ps;
 
-            for (var d = start.Date; d < end; d = d.AddDays(1))
+            foreach (var name in sourceNames.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                string file = Path.Combine(dir, d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
-                if (!File.Exists(file)) continue;
-                try
+                string safe = string.Concat(name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+                string dir = Path.Combine(rootDir, safe);
+                if (!Directory.Exists(dir)) continue;
+
+                for (var d = start.Date; d < end; d = d.AddDays(1))
                 {
-                    using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    using var reader = new StreamReader(fs);
-                    reader.ReadLine();   // header
-                    string? line;
-                    while ((line = reader.ReadLine()) != null)
+                    string file = Path.Combine(dir, d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
+                    if (!File.Exists(file)) continue;
+                    try
                     {
-                        var f = SplitCsv(line);   // Timestamp,Source,Actual,Predicted,Confidence,Image
-                        if (f.Count < 4) continue;
-                        if (!DateTime.TryParse(f[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) continue;
-                        if (t < start || t >= end) continue;
-                        if (sources != null && !sources.Contains(f[1])) continue;
-                        ps.Add(f[2], f[3]);
+                        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var reader = new StreamReader(fs);
+                        reader.ReadLine();   // header
+                        string? line;
+                        while ((line = reader.ReadLine()) != null)
+                        {
+                            var f = SplitCsv(line);
+                            if (f.Count < 6) continue;
+                            if (!DateTime.TryParse(f[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) continue;
+                            if (t < start || t >= end) continue;
+                            ps.Add(f[4], f[5]);
+                        }
                     }
+                    catch (IOException) { }
                 }
-                catch (IOException) { }
             }
             return ps;
         }

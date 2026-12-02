@@ -42,12 +42,12 @@ namespace Image_Checker.WinForm
         private Button btnShow = null!, btnBrowse = null!, btnSave = null!, btnClose = null!;
 
         /// <param name="inspectionLogPath">Optional inspection_log.csv of the inspection app.</param>
-        /// <param name="predictionLogDir">Folder written by PredictionLog (what the system predicted).</param>
+        /// <param name="predictionLogDir">Folder with the saved predictions. Default: PredictionHistory next to the program.</param>
         public DailyReportForm(IEnumerable<MonitorProfile> profiles, string? inspectionLogPath = null,
                                string? predictionLogDir = null)
         {
             _profiles = profiles?.ToList() ?? new List<MonitorProfile>();
-            _predictionDir = predictionLogDir;
+            _predictionDir = predictionLogDir ?? Path.Combine(AppContext.BaseDirectory, "PredictionHistory");
 
             Text = "Daily scan report";
             Font = new Font("Segoe UI", 9f);
@@ -225,7 +225,7 @@ namespace Image_Checker.WinForm
             lblTitle.Text = "Daily scan report";
 
             var cardsActual = CardRow();
-            cardsActual.Controls.Add(Card(lblTotal, new Label(), "Scanned (images in the folders)", Blue), 0,0);
+            cardsActual.Controls.Add(Card(lblTotal, new Label(), "Scanned (images in the folders)", Blue), 0, 0);
             cardsActual.Controls.Add(Card(lblOk, new Label(), "Actual OK", Green), 1, 0);
             cardsActual.Controls.Add(Card(lblNg, new Label(), "Actual NG", Red), 2, 0);
             cardsActual.Controls.Add(Card(lblOther, new Label(), "Other folders", Amber), 3, 0);
@@ -270,8 +270,8 @@ namespace Image_Checker.WinForm
 
         private static TableLayoutPanel CardRow()
         {
-            var cards = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = false, ColumnCount = 5, RowCount = 1 };
-            for (int i = 0; i < 5; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,20));
+            var cards = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 1 };
+            for (int i = 0; i < 5; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
             return cards;
         }
 
@@ -453,7 +453,7 @@ namespace Image_Checker.WinForm
                     for (var d = start.Date; d < end && d <= DateTime.Today; d = d.AddDays(1))
                         scans.Add(DailyStatsReader.ScanDay(profiles, d, Report, ct));
                     var built = DailyStatsReader.Build(scans, start, end, title, splitByShift);
-                    built.Prediction = DailyStatsReader.ReadPredictions(_predictionDir, start, end, sourceNames);
+                    built.Prediction = DailyStatsReader.ReadPredictions(_predictionDir, sourceNames, start, end);
                     return built;
                 }, ct);
 
