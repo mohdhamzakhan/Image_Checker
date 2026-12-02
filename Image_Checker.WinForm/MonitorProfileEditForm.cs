@@ -28,7 +28,7 @@ namespace Image_Checker.WinForm
         {
             Text = "Monitor source";
             Size = new Size(760, 440);
-            MinimumSize = new Size(640, 420);
+            MinimumSize = new Size(640,520);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
