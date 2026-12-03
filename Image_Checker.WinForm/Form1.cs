@@ -46,7 +46,7 @@ namespace Image_Checker.WinForm
         private CnnIncrementalTrainer? _cnnIncrementalTrainer;
         private OneClassChecker? _oneClassChecker;
         private CheckCuda _checkCuda;
-
+        string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
 
         public Form1()
         {
@@ -66,7 +66,7 @@ namespace Image_Checker.WinForm
             var miReport = new ToolStripMenuItem("📈 Daily Report...");
             miReport.Click += (s, e) =>
             {
-                using var f = new DailyReportForm(_profiles, predictionLogDir: PredictionLog.DefaultDir(_basePath));
+                using var f = new DailyReportForm(_profiles, predictionLogDir: null);
                 f.ShowDialog(this);
             };
             menuFile.DropDownItems.Add(miReport);

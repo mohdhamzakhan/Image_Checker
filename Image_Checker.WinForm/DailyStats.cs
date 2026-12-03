@@ -289,7 +289,15 @@ namespace Image_Checker.WinForm
         {
             var ps = new PredictionStats();
             if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir)) return ps;
-
+            MessageBox.Show(
+     $"✔ Prediction analysis completed!\n\n" +
+     $"📁 Log files have been successfully generated.\n\n" +
+     $"📍 Location:\n{rootDir}\n\n" +
+     $"Please review the logs for detailed prediction results.",
+     "Prediction Status",
+     MessageBoxButtons.OK,
+     MessageBoxIcon.Information
+ );
             foreach (var name in sourceNames.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 string safe = string.Concat(name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));

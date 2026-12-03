@@ -270,7 +270,7 @@ namespace Image_Checker.WinForm
 
         private static TableLayoutPanel CardRow()
         {
-            var cards = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 1 };
+            var cards = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = false, ColumnCount = 5, RowCount = 1 };
             for (int i = 0; i < 5; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
             return cards;
         }
@@ -589,8 +589,11 @@ namespace Image_Checker.WinForm
                 lblFalse.Text = DescribeOf(ps.FalseAlarms, actualOk, "of OK");
                 lblMiss.Text = DescribeOf(ps.CriticalMisses, actualNg, "of NG");
                 double agreement = ps.Correct * 100.0 / ps.Total;
+                int ngCaught = ps.Count("NG", "NG");
+                double ngRecall = actualNg > 0 ? ngCaught * 100.0 / actualNg : 0;
+                // agreement alone hides missed defects when almost everything is OK, so NG caught is shown with it
                 matrix.SetData("Actual vs predicted",
-                    $"agreement {agreement:0.##}%  ({ps.Correct:N0} of {ps.Total:N0} with a folder label)",
+                    $"agreement {agreement:0.##}%   |   NG caught {ngCaught:N0} of {actualNg:N0} ({ngRecall:0.#}%)",
                     ps.Classes(), ps.Count);
                 note = "";
             }
