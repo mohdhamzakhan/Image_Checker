@@ -502,7 +502,7 @@ namespace Image_Checker.WinForm
             }
 
             var failed = new List<string>();
-            _criticalMissCount = _falseAlarmCount = _abnormalCount = _checkedCount = _correctCount = _ngDetectedCount = 0;
+            _criticalMissCount = _falseAlarmCount = _abnormalCount = _checkedCount = _correctCount = _ngDetectedCount = _reviewCount = 0;
             _lastMonitorLine = "   Waiting for new images...";
             _lastMonitorBack = SystemColors.Control;
 
@@ -530,7 +530,7 @@ namespace Image_Checker.WinForm
             MessageBox.Show(
                 $"Monitoring {_sources.Count} source(s):\n\n" +
                 string.Join("\n", _sources.Select(s =>
-                    $"• {s.Name}: {s.Profile.ResolveRoot(DateTime.Today)}" +
+                    $"• {s.Name} [{s.Type}]: {s.Profile.ResolveRoot(DateTime.Today)}" +
                     (s.Profile.UseDateFolders ? $"  (format {s.Profile.DateFormat})" : "  (scanned directly)"))) +
                 (failed.Count > 0 ? "\n\nSkipped:\n" + string.Join("\n", failed) : "") +
                 "\n\nYou can add or remove folders at any time with 'Monitor Folders…'.\n" +
@@ -923,9 +923,9 @@ namespace Image_Checker.WinForm
                 pred = PredictFor(s, processed, out posDetail);
                 string lab = (pred.Label ?? "").Trim().Trim('"');
 
-                if (!flat && IsCriticalMissPair(groundTruth, lab) || IsFalseAlarmPair(groundTruth, lab))
+                // (brackets fixed: explain only for non-flat sources)
+                if (!flat && (IsCriticalMissPair(groundTruth, lab) || IsFalseAlarmPair(groundTruth, lab)))
                 {
-                    // QuickExplain uses the form's fields: run it on the UI thread with this source swapped in
                     try { why = QuickExplainFor(s, processed, imagePath, groundTruth); }
                     catch (Exception ex) { LogDiag($"[{s.Name}] EXPLAIN ERROR {Path.GetFileName(imagePath)}: {ex.Message}"); }
                 }
@@ -939,6 +939,7 @@ namespace Image_Checker.WinForm
             string cleanLabel = pred.Label?.Trim().Trim('"') ?? "Unknown";
             string fileName = Path.GetFileName(imagePath);
 
+            bool isReview = cleanLabel.Equals("Review", StringComparison.OrdinalIgnoreCase);
             bool isCriticalMiss = !flat && IsCriticalMissPair(groundTruth, cleanLabel);
             bool isFalseAlarm = !flat && IsFalseAlarmPair(groundTruth, cleanLabel);
 
@@ -956,7 +957,8 @@ namespace Image_Checker.WinForm
 
             bool isNgFound = flat && cleanLabel.Equals("NG", StringComparison.OrdinalIgnoreCase);
 
-            string verdict = flat ? (isNgFound ? "🔴 NG detected" : isOkPred ? "✅ OK" : "⚠️ " + cleanLabel)
+            string verdict = isReview ? "🟠 Review (borderline)"
+                           : flat ? (isNgFound ? "🔴 NG detected" : isOkPred ? "✅ OK" : "⚠️ " + cleanLabel)
                            : isCriticalMiss ? "🔴 Critical miss"
                            : isFalseAlarm ? "🟡 False alarm"
                            : isCorrect ? "✅ Correct"
@@ -972,35 +974,21 @@ namespace Image_Checker.WinForm
                     catch (Exception ex) { LogDiag($"[{s.Name}] IMAGE COPY ERROR: {imagePath} | {ex.Message}"); }
                 }
             }
+            else if (isReview)
+                LogDiag($"[{s.Name}] REVIEW: {fileName} folder={groundTruth} NG score={confidence:P1}");
             else if (!isCorrect && !flat)
                 LogDiag($"[{s.Name}] UNSUPPORTED LABEL: {fileName} folder={groundTruth} prediction={cleanLabel}");
 
             string whyShort = why?.OneLine ?? posDetail;
+
             // Save every ML prediction, including correct predictions.
-            SavePredictionToCsv(
-                s,
-                fileName,
-                imagePath,
-                groundTruth,
-                cleanLabel,
-                confidence,
-                verdict,
-                whyShort,
-                sw.ElapsedMilliseconds);
+            SavePredictionToCsv(s, fileName, imagePath, groundTruth, cleanLabel,
+                confidence, verdict, whyShort, sw.ElapsedMilliseconds);
 
             // Update UI
             Post(() => ApplyResult(
-                s,
-                fileName,
-                imagePath,
-                groundTruth,
-                cleanLabel,
-                confidence,
-                verdict,
-                whyShort,
-                isCorrect,
-                isCriticalMiss,
-                isFalseAlarm, flat, isNgFound));
+                s, fileName, imagePath, groundTruth, cleanLabel, confidence, verdict, whyShort,
+                isCorrect, isCriticalMiss, isFalseAlarm, flat, isNgFound, isReview));
 
             LogDiag($"[{s.Name}] PROCESSED {fileName} folder={groundTruth} pred={cleanLabel} " +
                     $"{confidence:P1} {verdict} | {sw.ElapsedMilliseconds} ms | queue={m.QueueCount}");
@@ -1008,8 +996,9 @@ namespace Image_Checker.WinForm
 
         // ───────── UI part (counters, grid, alerts) ─────────
         private void ApplyResult(SourceRuntime s, string fileName, string imagePath, string groundTruth,
-            string cleanLabel, float confidence, string verdict, string whyShort,
-            bool isCorrect, bool isCriticalMiss, bool isFalseAlarm, bool flat = false, bool isNgFound = false)
+    string cleanLabel, float confidence, string verdict, string whyShort,
+    bool isCorrect, bool isCriticalMiss, bool isFalseAlarm,
+    bool flat = false, bool isNgFound = false, bool isReview = false)
         {
             if (!_sources.Contains(s)) return;       // source was removed in the meantime
 
@@ -1017,6 +1006,7 @@ namespace Image_Checker.WinForm
             if (isCorrect) { _correctCount++; s.Correct++; }
             else if (isCriticalMiss) s.CriticalMisses++;
             else if (isFalseAlarm) s.FalseAlarms++;
+            else if (isReview) _reviewCount++;
             s.Dirty = true;                          // saved by the 5-second timer
 
             if (!isCorrect)
@@ -1036,6 +1026,7 @@ namespace Image_Checker.WinForm
             }
 
             string tag = $"[{s.Name}] ";
+
             if (isNgFound)
             {
                 _ngDetectedCount++;
@@ -1043,6 +1034,7 @@ namespace Image_Checker.WinForm
                 if (_usbLight != null && _usbLight.IsConnected) _usbLight.TurnOn();
                 FlashNgDetected(imagePath, fileName, confidence, s.Name);
             }
+
             if (isCriticalMiss)
             {
                 _criticalMissCount++;
@@ -1058,9 +1050,22 @@ namespace Image_Checker.WinForm
                     $"   Last: {tag}{fileName} is in OK but predicted NG ({MismatchExplainer.Pct(confidence)}).{reason} Double-click its row for details.",
                     Color.FromArgb(255, 248, 220));
             }
+            else if (isReview)
+            {
+                // Borderline: no USB light, no red flash - the operator checks the row in the grid.
+                ShowMonitorSummary(
+                    $"   Last: {tag}{fileName} is borderline (NG score {MismatchExplainer.Pct(confidence)}) - please review",
+                    Color.FromArgb(255, 243, 224));
+                if (flat) System.Media.SystemSounds.Exclamation.Play();
+            }
+            else if (isNgFound)
+            {
+                // The red alert from FlashNgDetected is already showing; do not overwrite it.
+            }
             else if (isCorrect)
             {
-                if (_criticalMissCount == 0 && _ngDetectedCount == 0 && _usbLight != null && _usbLight.IsConnected) _usbLight.TurnOff();
+                if (_criticalMissCount == 0 && _ngDetectedCount == 0 && _usbLight != null && _usbLight.IsConnected)
+                    _usbLight.TurnOff();
                 ShowMonitorSummary(
                     $"   Last: {tag}{fileName} → {cleanLabel} ({MismatchExplainer.Pct(confidence)}) matches folder {groundTruth}",
                     Color.FromArgb(232, 245, 233));
@@ -1094,24 +1099,32 @@ namespace Image_Checker.WinForm
         {
             switch (s.Type)
             {
-                case ModelType.TorchSharp:
-                    { var r = s.Torch!.Predict(path); return (r.Label, r.Confidence); }
                 case ModelType.Onnx:
                     { var r = s.Onnx!.Predict(path); return (r.Label, r.Confidence); }
                 case ModelType.OneClass:
                     { var r = s.OneClass!.Predict(path); return (r.Label, r.Confidence); }
+                case ModelType.TorchSharp:
+                    { var r = s.Torch!.Predict(path); return TorchWithReview(r, NG_SURE, s.NgThreshold); }
                 default:
                     {
                         var sc = s.Predictor!.PredictScores(path);
                         int ng = sc.ClassNames == null ? -1
                             : Array.FindIndex(sc.ClassNames, n => n.Equals("NG", StringComparison.OrdinalIgnoreCase));
-                        if (ng < 0 || ng >= sc.Scores.Length) return (sc.PredictedLabel, sc.Scores.Length == 0 ? 0f : sc.Scores.Max());
-                        if (sc.Scores[ng] >= s.NgThreshold) return ("NG", sc.Scores[ng]);
+                        if (ng < 0 || ng >= sc.Scores.Length)
+                            return (sc.PredictedLabel, sc.Scores.Length == 0 ? 0f : sc.Scores.Max());
+
+                        float p = sc.Scores[ng];
+                        float sure = Math.Max(NG_SURE, s.NgThreshold);
+
+                        if (p >= sure) return ("NG", p);
+                        if (p >= s.NgThreshold) return ("Review", p);
+
                         int best = -1;
                         for (int i = 0; i < sc.Scores.Length; i++)
                             if (i != ng && (best < 0 || sc.Scores[i] > sc.Scores[best])) best = i;
+
                         return (best >= 0 && sc.ClassNames != null ? sc.ClassNames[best] : "OK",
-                                best >= 0 ? sc.Scores[best] : 1f - sc.Scores[ng]);
+                                best >= 0 ? sc.Scores[best] : 1f - p);
                     }
             }
         }
@@ -1351,7 +1364,9 @@ namespace Image_Checker.WinForm
         private void ApplyMonitorStatus(bool force)
         {
             if (_sources.Count == 0) return;
-            if (!force && _criticalMissCount > 0 || _ngDetectedCount > 0) return;
+
+            // (brackets fixed) while a red alert is showing, only forced updates may overwrite it
+            if (!force && (_criticalMissCount > 0 || _ngDetectedCount > 0)) return;
 
             Color back = _lastMonitorBack;
             var health = new System.Text.StringBuilder();
@@ -1381,8 +1396,9 @@ namespace Image_Checker.WinForm
             }
 
             lblStatus.Text =
-                $"👁️ Monitoring {_sources.Count} source(s): {_checkedCount} checked | ✅ {_correctCount} correct | " + (_ngDetectedCount > 0 ? $" | 🔴 {_ngDetectedCount} NG found" : "") +
-                $"🟡 {_falseAlarmCount} false alarms | 🔴 {_criticalMissCount} critical misses\n" +
+                $"👁️ Monitoring {_sources.Count} source(s): {_checkedCount} checked | ✅ {_correctCount} correct" +
+                (_ngDetectedCount > 0 ? $" | 🔴 {_ngDetectedCount} NG found" : "") +
+                $" | 🟠 {_reviewCount} review | 🟡 {_falseAlarmCount} false alarms | 🔴 {_criticalMissCount} critical misses\n" +
                 (string.IsNullOrEmpty(_lastMonitorLine) ? "" : _lastMonitorLine + "\n") +
                 health.ToString().TrimEnd();
             lblStatus.BackColor = back;

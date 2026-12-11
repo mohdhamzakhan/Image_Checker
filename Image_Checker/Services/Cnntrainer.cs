@@ -42,6 +42,7 @@ namespace Image_Checker.Services
             public bool ExportOnnx { get; init; } = true;
             /// <summary>Use CUDA GPU if available</summary>
             public bool UseGpu { get; init; } = false;
+            public double FlipProbability { get; init; } = 0.5;
         }
 
         public class CnnResult
@@ -277,23 +278,37 @@ namespace Image_Checker.Services
             if (!augment) return x;
 
             long n = x.shape[0];
-            using var flipMask = rand(new long[] { n, 1, 1, 1 }, device: _device).lt(0.5);
-            using var flipped = x.flip(3);
-            using var chosen = where(flipMask, flipped, x);
+            Tensor src = x;
+
+            if (_cfg.FlipProbability > 0)
+            {
+                using var flipMask = rand(new long[] { n, 1, 1, 1 }, device: _device).lt(_cfg.FlipProbability);
+                using var flipped = x.flip(3);
+                src = where(flipMask, flipped, x);
+                x.Dispose();
+            }
+
+            // brightness jitter 0.85 .. 1.15
             using var gain = rand(new long[] { n, 1, 1, 1 }, device: _device).mul(0.3f).add(0.85f);
-            x.Dispose();
-            return chosen.mul(gain).clamp(0f, 1f);
+            using var scaled = src.mul(gain);
+            var result = scaled.clamp(0f, 1f);
+            src.Dispose();
+            return result;
         }
 
         private TrainHistory RunTrainingLoop(
-            Module<Tensor, Tensor> model, optim.Optimizer optimizer, CrossEntropyLoss lossFn,
-            Tensor trainCache, Tensor trainY, Tensor valCache, Tensor valY,
-            List<string> classNames, CancellationToken ct)
+     Module<Tensor, Tensor> model, optim.Optimizer optimizer, CrossEntropyLoss lossFn,
+     Tensor trainCache, Tensor trainY, Tensor valCache, Tensor valY,
+     List<string> classNames, CancellationToken ct)
         {
             int nTrain = (int)trainCache.shape[0], nVal = (int)valCache.shape[0];
             int numClasses = classNames.Count;
             float bestBalAcc = 0f; int patience = 0;
             float fTrainAcc = 0, fValAcc = 0, fTrainLoss = 0, fValLoss = 0;
+
+            // metrics of the best epoch (these belong to the weights that get saved)
+            float bTrainAcc = 0, bValAcc = 0, bTrainLoss = 0, bValLoss = 0;
+
             string bestPath = Path.Combine(_basePath, "_cnn_best.tmp");
 
             for (int epoch = 1; epoch <= _cfg.Epochs; epoch++)
@@ -365,6 +380,8 @@ namespace Image_Checker.Services
                 if (balAcc > bestBalAcc + 1e-4f)
                 {
                     bestBalAcc = balAcc; patience = 0;
+                    bTrainAcc = fTrainAcc; bValAcc = fValAcc;
+                    bTrainLoss = fTrainLoss; bValLoss = fValLoss;
                     model.save(bestPath);
                 }
                 else if (++patience >= _cfg.EarlyStopPatience)
@@ -379,6 +396,7 @@ namespace Image_Checker.Services
                 model.load(bestPath);
                 File.Delete(bestPath);
                 Log($"   ✅ Restored best weights (balanced val acc {bestBalAcc:P1})");
+                return new TrainHistory(bTrainAcc, bValAcc, bTrainLoss, bValLoss);
             }
             return new TrainHistory(fTrainAcc, fValAcc, fTrainLoss, fValLoss);
         }

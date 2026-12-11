@@ -47,6 +47,8 @@ namespace Image_Checker.WinForm
         private OneClassChecker? _oneClassChecker;
         private CheckCuda _checkCuda;
         string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
+        private const float NG_SURE = 0.80f;   // NG score at/above this = sure NG. Tune from your data.
+        private int _reviewCount;              // borderline results in the current monitor session
 
         public Form1()
         {
@@ -981,6 +983,7 @@ namespace Image_Checker.WinForm
                 BatchSize = 16,
                 LearningRate = 0.001f,
                 Augment = true,
+                FlipProbability = 0.0,      // 0 = never flip. Set 0.5 only if your part can appear mirrored.
                 EarlyStopPatience = 5
             };
 
@@ -988,7 +991,7 @@ namespace Image_Checker.WinForm
                 _basePath,
                 config,
                 _roiRect,
-                msg => AppendLog(msg));   // ← use AppendLog instead of LogMessage
+                msg => AppendLog(msg));
         }
 
         /// <summary>
@@ -1044,23 +1047,28 @@ namespace Image_Checker.WinForm
             switch (_activeModelType)
             {
                 case ModelType.TorchSharp:
-                    if (_torchChecker == null)
-                        throw new InvalidOperationException("TorchSharp model not loaded.");
-                    var tp = _torchChecker.Predict(imagePath);
-                    return (tp.Label, tp.Confidence);
+                    {
+                        if (_torchChecker == null)
+                            throw new InvalidOperationException("TorchSharp model not loaded.");
+                        var tp = _torchChecker.Predict(imagePath);
+                        return TorchWithReview(tp, NG_SURE, _ngThreshold);
+                    }
 
                 case ModelType.Onnx:
-                    if (_onnxChecker == null)
-                        throw new InvalidOperationException("ONNX model not loaded.");
-                    var op = _onnxChecker.Predict(imagePath);
-                    return (op.Label, op.Confidence);
+                    {
+                        if (_onnxChecker == null)
+                            throw new InvalidOperationException("ONNX model not loaded.");
+                        var op = _onnxChecker.Predict(imagePath);
+                        return (op.Label, op.Confidence);
+                    }
 
                 case ModelType.OneClass:
-                    if (_oneClassChecker == null)
-                        throw new InvalidOperationException(
-                            "One-class model not loaded.");
-                    var ocp = _oneClassChecker.Predict(imagePath);
-                    return (ocp.Label, ocp.Confidence);
+                    {
+                        if (_oneClassChecker == null)
+                            throw new InvalidOperationException("One-class model not loaded.");
+                        var ocp = _oneClassChecker.Predict(imagePath);
+                        return (ocp.Label, ocp.Confidence);
+                    }
 
                 default: // MlNet
                     if (_predictor == null) throw new InvalidOperationException("ML.NET model not loaded.");
@@ -1075,13 +1083,19 @@ namespace Image_Checker.WinForm
             if (ng < 0 || ng >= s.Scores.Length)
                 return (s.PredictedLabel, s.Scores.Length == 0 ? 0f : s.Scores.Max());
 
-            if (s.Scores[ng] >= _ngThreshold) return ("NG", s.Scores[ng]);
+            float p = s.Scores[ng];
+            float sure = Math.Max(NG_SURE, _ngThreshold);
+
+            if (p >= sure) return ("NG", p);
+            if (p >= _ngThreshold) return ("Review", p);
 
             int best = -1;   // not NG: best of the other classes
             for (int i = 0; i < s.Scores.Length; i++)
                 if (i != ng && (best < 0 || s.Scores[i] > s.Scores[best])) best = i;
-            string label = best >= 0 && s.ClassNames != null && best < s.ClassNames.Length ? s.ClassNames[best] : "OK";
-            return (label, best >= 0 ? s.Scores[best] : 1f - s.Scores[ng]);
+
+            string label = best >= 0 && s.ClassNames != null && best < s.ClassNames.Length
+                ? s.ClassNames[best] : "OK";
+            return (label, best >= 0 ? s.Scores[best] : 1f - p);
         }
 
         private static float ReadNgThreshold(string modelPath)
@@ -1339,9 +1353,10 @@ namespace Image_Checker.WinForm
 
             var okCount = _results.Count(r => r.PredictedLabel == "OK");
             var ngCount = _results.Count(r => r.PredictedLabel == "NG");
+            var reviewCount = _results.Count(r => r.PredictedLabel == "Review");
 
             lblStatus.Text = $"✅ Processed {imageFiles.Count} images in {duration.TotalSeconds:F1}s\n" +
-                           $"   OK: {okCount} | NG: {ngCount}";
+                             $"   OK: {okCount} | NG: {ngCount} | Review: {reviewCount}";
         }
 
 
@@ -2149,7 +2164,8 @@ namespace Image_Checker.WinForm
                 lblStatus.Text = $"📦 Step 1/3: Moving corrected images to proper folders...";
                 Application.DoEvents();
 
-                if (MoveCorrectionsToFolders(out string moveStatus))
+                string moveStatus = "(CNN: images are copied into the dataset during training)";
+                if (_activeModelType != ModelType.MlNet || MoveCorrectionsToFolders(out moveStatus))
                 {
                     lblStatus.Text = $"✅ Images moved successfully\n   {moveStatus}";
                     Console.WriteLine($"✅ {moveStatus}");
@@ -2702,10 +2718,11 @@ namespace Image_Checker.WinForm
             var previous = cbCorrection.SelectedItem?.ToString();
             cbCorrection.Items.Clear();
 
-            // OK and NG are always available, plus any other class the model has predicted
+            // OK and NG are always available, plus any other class the model has predicted.
+            // "Review" is a status, not a class, so it is never offered as a correction label.
             var labels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { "NG", "OK" };
             foreach (var l in _results.Select(r => r.PredictedLabel))
-                if (!string.IsNullOrWhiteSpace(l) && l != Predictor.UNKNOWN_LABEL)
+                if (!string.IsNullOrWhiteSpace(l) && l != Predictor.UNKNOWN_LABEL && l != "Review")
                     labels.Add(l);
 
             foreach (var l in labels) cbCorrection.Items.Add(l);
@@ -2743,6 +2760,7 @@ namespace Image_Checker.WinForm
 
         private void PredictSingleImage(string imagePath)
         {
+
             try
             {
                 lblSingleImageResult.Visible = true;
@@ -2773,6 +2791,8 @@ namespace Image_Checker.WinForm
                 if (_activeModelType == ModelType.MlNet && _predictor != null)
                 {
                     (label, confidence) = _predictor.PredictWithConfidenceAndOodCheck(preprocessedPath);
+                    if (label != Predictor.UNKNOWN_LABEL)
+                        (label, confidence) = PredictAny(preprocessedPath);
                 }
                 else
                 {
@@ -3490,7 +3510,22 @@ namespace Image_Checker.WinForm
             public string? Why { get; set; }
             public string? SourceId { get; set; }
         }
+        private static (string Label, float Confidence) TorchWithReview(
+    TorchImageChecker.Prediction r, float sure, float low)
+        {
+            var ngKv = r.ScoreMap.FirstOrDefault(kv =>
+                kv.Key.Equals("NG", StringComparison.OrdinalIgnoreCase));
+            if (ngKv.Key == null) return (r.Label, r.Confidence);   // model has no NG class
 
+            float ng = ngKv.Value;
+            float limit = Math.Max(sure, low);
+            if (ng >= limit) return ("NG", ng);
+            if (ng >= low) return ("Review", ng);
+
+            var ok = r.ScoreMap.Where(kv => kv.Key != ngKv.Key)
+                               .OrderByDescending(kv => kv.Value).First();
+            return (ok.Key, ok.Value);
+        }
         private void screwPositionToolStripMenuItem_Click(object sender, EventArgs e)
         {
             using var f = new Image_Checker.WinForm.ScrewPositionEditorForm();

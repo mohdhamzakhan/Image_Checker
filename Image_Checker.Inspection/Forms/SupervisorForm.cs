@@ -25,6 +25,14 @@ public sealed class SupervisorForm : Form
     private string _serial = "";
     private string _finalText = "";
 
+    // ── continuous workflow ──
+    private const double PartIdleMs = 8000;   // product absent this long -> part is closed, missing positions = NOT_INSPECTED
+    private string[] _final = Array.Empty<string>();   // per position: "" (open) | "OK" | "NG" | "NOT_INSPECTED"
+    private DateTime _absentSince = DateTime.MinValue;
+
+    /// <summary>Current position has a result that is not OK (NG / CHECK / ERROR) and is not finalised yet.</summary>
+    private bool Pending => _partActive && _recipe != null && _step < _results.Length && _results[_step] != null;
+
     // ── auto capture (product appears -> holds still -> checked) ──
     // Values are the mean gray-level difference (0-255) of a 48x36 thumbnail. Tune if the trigger is too eager / too lazy.
     private const int ThumbW = 48, ThumbH = 36;
@@ -450,6 +458,8 @@ public sealed class SupervisorForm : Form
         _serial = serial;
         _results = new StepResult?[n];
         _attempts = new int[n];
+        _final = Enumerable.Repeat("", n).ToArray();
+        _absentSince = DateTime.MinValue;
         _step = 0;
         _partActive = true;
         _awaitingDecision = false;
@@ -504,7 +514,7 @@ public sealed class SupervisorForm : Form
         var old = _results[_step];
         _results[_step] = r;
         ShowVerdict(step, r);
-        old?.Crop?.Dispose();   // after picCrop now shows the new crop
+        old?.Crop?.Dispose();
 
         if (!InspectionLog.Append(_recipe!.Name, _serial, step.Number, step.Name, r.Text, r.NgScore,
                 r.FullImagePath, $"attempt {_attempts[_step]}; {r.Detail}"))
@@ -513,7 +523,17 @@ public sealed class SupervisorForm : Form
         if (r.Verdict == StepVerdict.Ok)
         {
             System.Media.SystemSounds.Asterisk.Play();
+            FinalizeStep(_step, "OK", $"attempt {_attempts[_step]}");
             Advance();
+        }
+        else if (chkAuto.Checked)
+        {
+            // continuous mode: do NOT wait for a human. The NG is recorded when the user moves to the next
+            // position (see MoveOn) or when the part is closed.
+            System.Media.SystemSounds.Exclamation.Play();
+            _awaitingDecision = false;
+            RefreshSteps();
+            UpdateInstruction();
         }
         else
         {
@@ -528,15 +548,45 @@ public sealed class SupervisorForm : Form
     {
         _awaitingDecision = false;
         _step++;
-        if (_step >= _recipe!.Steps.Count) { FinishPart(true); return; }
+        if (_step >= _recipe!.Steps.Count) { FinishPart(); return; }
         RefreshSteps();
         UpdateInstruction();
         UpdateButtons();
     }
 
+    /// <summary>Writes the ONE final result of a position, in sequence. Only the first call per position counts.</summary>
+    private void FinalizeStep(int i, string result, string note)
+    {
+        if (_recipe == null || i < 0 || i >= _final.Length || _final[i].Length > 0) return;
+        _final[i] = result;
+        var s = _recipe.Steps[i];
+        var r = i < _results.Length ? _results[i] : null;
+        InspectionLog.Append(_recipe.Name, _serial, s.Number, s.Name, "POS_" + result,
+            r?.NgScore ?? 0f, r?.FullImagePath ?? "", note);
+    }
+
+    /// <summary>Turns the last result of the current position into its final result. NG stays NG automatically.</summary>
+    private void ResolveCurrent(string reason)
+    {
+        var r = _step < _results.Length ? _results[_step] : null;
+        string res = r?.Verdict == StepVerdict.Ng ? "NG" : "NOT_INSPECTED";   // CHECK / ERROR / no result = no usable verdict
+        FinalizeStep(_step, res, reason);
+    }
+
+    /// <summary>The user moved to another position: close the previous one automatically and go on.</summary>
+    private void MoveOn(string reason)
+    {
+        ResolveCurrent(reason);
+        _step++;
+        if (_step >= _recipe!.Steps.Count) { FinishPart(false, reason); return; }
+        RefreshSteps();
+        UpdateInstruction();
+        UpdateButtons();
+        SetStatus($"Position {_step} recorded as {_final[_step - 1]}. Now position {_step + 1}.");
+    }
     private void BtnOverride_Click(object? sender, EventArgs e)
     {
-        if (!_awaitingDecision || _recipe == null) return;
+        if (!Pending || _recipe == null) return;
         var r = _results[_step];
         var step = _recipe.Steps[_step];
         if (r == null) return;
@@ -548,6 +598,7 @@ public sealed class SupervisorForm : Form
             return;
 
         r.Overridden = true;
+        FinalizeStep(_step, "OK", "supervisor override");
         InspectionLog.Append(_recipe.Name, _serial, step.Number, step.Name, "OVERRIDE_OK",
             r.NgScore, r.FullImagePath, "supervisor override");
         Advance();
@@ -559,39 +610,50 @@ public sealed class SupervisorForm : Form
         if (MessageBox.Show(this, $"Reject part {_serial}?", "Reject part",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
-        FinishPart(false);
+        FinishPart(true, "rejected by supervisor");
     }
 
-    private void FinishPart(bool pass)
+    private void FinishPart(bool rejected = false, string reason = "part closed")
     {
+        if (!_partActive || _recipe == null) return;
+
+        // current position keeps its NG, every position that was never reached becomes NOT_INSPECTED
+        if (_step < _final.Length && _final[_step].Length == 0 && _results[_step] != null)
+            ResolveCurrent(reason);
+        for (int i = 0; i < _final.Length; i++)
+            FinalizeStep(i, "NOT_INSPECTED", rejected ? "part rejected before this position" : "part closed before this position");
+
+        bool anyNg = _final.Contains("NG");
+        bool anyMissing = _final.Contains("NOT_INSPECTED");
         bool anyOverride = _results.Any(x => x?.Overridden == true);
-        string verdict = pass ? (anyOverride ? "FINAL_PASS_WITH_OVERRIDE" : "FINAL_PASS") : "FINAL_FAIL";
-        InspectionLog.Append(_recipe!.Name, _serial, 0, "FINAL", verdict, 0f, "", "");
+        string verdict = rejected || anyNg ? "FINAL_FAIL"
+                       : anyMissing ? "FINAL_INCOMPLETE"
+                       : anyOverride ? "FINAL_PASS_WITH_OVERRIDE" : "FINAL_PASS";
+        bool pass = verdict.StartsWith("FINAL_PASS");
+
+        string summary = string.Join("\n", _recipe.Steps.Select((s, i) => $"Position {s.Number} – {_final[i]}"))
+                         + "\nInspection Completed";
+        InspectionLog.Append(_recipe.Name, _serial, 0, "FINAL", verdict, 0f, "", summary.Replace("\n", " | "));
 
         _partActive = false;
         _awaitingDecision = false;
-        _finalText = $"Part {_serial}: {(pass ? "PASSED" : "REJECTED")}. Scan the next serial.";
+        _absentSince = DateTime.MinValue;
+        string next = chkAuto.Checked ? "Show the next part." : "Scan the next serial.";
+        string word = pass ? "PASSED" : verdict == "FINAL_INCOMPLETE" ? "INCOMPLETE" : "FAILED";
+        _finalText = $"Part {_serial}: {word}. {next}";
 
-        lblVerdict.Text = pass ? "PART PASSED" : "PART REJECTED";
+        lblVerdict.Text = pass ? "PART PASSED" : verdict == "FINAL_INCOMPLETE" ? "INCOMPLETE" : "PART FAILED";
         lblVerdict.Font = new Font("Segoe UI", 22f, FontStyle.Bold);
-        lblVerdict.BackColor = pass ? Ui.Green : Ui.Red;
-        lblDetail.Text = string.Join("\n", _recipe.Steps.Select((s, i) =>
-            $"{s.Title}: {(_results[i]?.Text ?? "not checked")}"));
+        lblVerdict.BackColor = pass ? Ui.Green : verdict == "FINAL_INCOMPLETE" ? Ui.Orange : Ui.Red;
+        lblDetail.Text = summary;
 
         (pass ? System.Media.SystemSounds.Asterisk : System.Media.SystemSounds.Hand).Play();
         RefreshSteps();
         UpdateInstruction();
         UpdateButtons();
         _sawMotion = false;
-        if (chkAuto.Checked)
-        {
-            txtSerial.Clear();   // the next product gets a new serial (typed/scanned, or generated automatically)
-        }
-        else
-        {
-            txtSerial.SelectAll();
-            txtSerial.Focus();
-        }
+        if (chkAuto.Checked) txtSerial.Clear();   // next part gets an auto serial
+        else { txtSerial.SelectAll(); txtSerial.Focus(); }
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -629,6 +691,8 @@ public sealed class SupervisorForm : Form
         int n = _recipe?.Steps.Count ?? 0;
         _results = new StepResult?[n];
         _attempts = new int[n];
+        _final = Enumerable.Repeat("", n).ToArray();
+        _absentSince = DateTime.MinValue;
         _step = 0;
         _partActive = false;
         _awaitingDecision = false;

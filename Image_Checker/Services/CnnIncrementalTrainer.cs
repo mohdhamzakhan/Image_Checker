@@ -101,8 +101,8 @@ namespace Image_Checker.Services
         private record MoveResult(int Moved, int Skipped, int Errors);
 
         private MoveResult MoveCorrections(
-            List<(string ImagePath, string CorrectedLabel)> corrections,
-            CancellationToken ct)
+     List<(string ImagePath, string CorrectedLabel)> corrections,
+     CancellationToken ct)
         {
             int moved = 0, skipped = 0, errors = 0;
 
@@ -117,31 +117,29 @@ namespace Image_Checker.Services
                     continue;
                 }
 
-                var currentFolder = new DirectoryInfo(
-                    Path.GetDirectoryName(imagePath)!).Name;
+                var targetDir = Path.Combine(_datasetPath, label);
 
-                // Already in the right folder
-                if (currentFolder.Equals(label, StringComparison.OrdinalIgnoreCase))
+                // Skip only when the image already lives INSIDE the dataset's label folder
+                string currentDir = Path.GetFullPath(Path.GetDirectoryName(imagePath)!).TrimEnd('\\', '/');
+                string targetFull = Path.GetFullPath(targetDir).TrimEnd('\\', '/');
+                if (currentDir.Equals(targetFull, StringComparison.OrdinalIgnoreCase))
                 {
                     skipped++;
                     continue;
                 }
 
-                // Target = dataset root / label /
-                var targetDir = Path.Combine(_datasetPath, label);
                 Directory.CreateDirectory(targetDir);
-
                 var targetPath = GetUniqueTargetPath(targetDir, Path.GetFileName(imagePath));
 
                 try
                 {
-                    File.Move(imagePath, targetPath);
-                    Log($"   ✅ {Path.GetFileName(imagePath)} → {label}/");
+                    File.Copy(imagePath, targetPath);
+                    Log($"   ✅ {Path.GetFileName(imagePath)} → dataset/{label}/");
                     moved++;
                 }
                 catch (Exception ex)
                 {
-                    Log($"   ❌ Could not move {Path.GetFileName(imagePath)}: {ex.Message}");
+                    Log($"   ❌ Could not copy {Path.GetFileName(imagePath)}: {ex.Message}");
                     errors++;
                 }
             }
