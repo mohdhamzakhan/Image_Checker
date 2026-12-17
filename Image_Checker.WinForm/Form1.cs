@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using System.Globalization;
 using System.IO;
 using System.Runtime.Versioning;
 using System.Text;
@@ -47,8 +48,10 @@ namespace Image_Checker.WinForm
         private OneClassChecker? _oneClassChecker;
         private CheckCuda _checkCuda;
         string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
-        private const float NG_SURE = 0.80f;   // NG score at/above this = sure NG. Tune from your data.
+        private static float NG_SURE = 0.80f;   // NG score at/above this = sure NG. Tune from your data.
         private int _reviewCount;              // borderline results in the current monitor session
+        private static bool ReviewBandEnabled = false;
+        private static float NgThresholdOverride = 0f;
 
         public Form1()
         {
@@ -73,10 +76,37 @@ namespace Image_Checker.WinForm
             };
             menuFile.DropDownItems.Add(miReport);
 
+
+            var miLogs = new ToolStripMenuItem("🗂️ Log Viewer...");
+            miLogs.Click += (s, e) =>
+            {
+                var f = new LogViewerForm(rows =>
+                {
+                    int added = 0;
+                    foreach (var r in rows)
+                    {
+                        if (_results.Any(x => x.ImagePath == r.ImagePath)) continue;
+                        AddMonitoredRow(r);
+                        added++;
+                    }
+                    lblStatus.Text = $"📥 {added} row(s) loaded from the log into the grid";
+                });
+                f.Show(this);
+            };
+            menuFile.DropDownItems.Add(miLogs);
+
             EnsureMonitorSourcesButton();
+            EnsureTimeFilter();
             LoadConfiguration();
 
             _usbLight = new UsbLightController();
+        }
+
+        private static string? NgVerdict(float ngScore, float threshold)
+        {
+            if (ngScore < threshold) return null;                 // not NG
+            if (!ReviewBandEnabled) return "NG";                  // classic behaviour: one threshold
+            return ngScore >= Math.Max(NG_SURE, threshold) ? "NG" : "Review";
         }
 
         // Add USB light connection menu/button
@@ -755,16 +785,29 @@ namespace Image_Checker.WinForm
                     var lines = File.ReadAllLines(CONFIG_FILE);
                     foreach (var line in lines)
                     {
-                        var parts = line.Split('=');
-                        if (parts.Length == 2)
-                        {
-                            if (parts[0].Trim() == "BasePath")
-                                _basePath = parts[1].Trim();
-                            else if (parts[0].Trim() == "ModelPath")
-                                _modelPath = parts[1].Trim();
-                            else if (parts[0].Trim() == "ModelBasePath")
-                                _monitorBasePath = parts[1].Trim();
-                        }
+                        var parts = line.Split('=', 2);
+                        if (parts.Length != 2) continue;
+
+                        string key = parts[0].Trim();
+                        string value = parts[1].Trim();
+
+                        if (key.Equals("BasePath", StringComparison.OrdinalIgnoreCase))
+                            _basePath = value;
+                        else if (key.Equals("ModelPath", StringComparison.OrdinalIgnoreCase))
+                            _modelPath = value;
+                        else if (key.Equals("MonitorBasePath", StringComparison.OrdinalIgnoreCase) ||
+                                 key.Equals("ModelBasePath", StringComparison.OrdinalIgnoreCase))
+                            _monitorBasePath = value;
+                        else if (key.Equals("EnableReviewBand", StringComparison.OrdinalIgnoreCase))
+                            ReviewBandEnabled = value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1";
+                        else if (key.Equals("NgSure", StringComparison.OrdinalIgnoreCase) &&
+                                 float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var ns) &&
+                                 ns > 0f && ns < 1f)
+                            NG_SURE = ns;
+                        else if (key.Equals("NgThresholdOverride", StringComparison.OrdinalIgnoreCase) &&
+                                 float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var nto) &&
+                                 nto >= 0f && nto < 1f)
+                            NgThresholdOverride = nto;
                     }
                 }
 
@@ -983,7 +1026,7 @@ namespace Image_Checker.WinForm
                 BatchSize = 16,
                 LearningRate = 0.001f,
                 Augment = true,
-                FlipProbability = 0.0,      // 0 = never flip. Set 0.5 only if your part can appear mirrored.
+                FlipProbability = 0.0,      // 0 = never flip; use 0.5 only if the part can appear mirrored
                 EarlyStopPatience = 5
             };
 
@@ -1084,10 +1127,8 @@ namespace Image_Checker.WinForm
                 return (s.PredictedLabel, s.Scores.Length == 0 ? 0f : s.Scores.Max());
 
             float p = s.Scores[ng];
-            float sure = Math.Max(NG_SURE, _ngThreshold);
-
-            if (p >= sure) return ("NG", p);
-            if (p >= _ngThreshold) return ("Review", p);
+            string? verdict = NgVerdict(p, _ngThreshold);
+            if (verdict != null) return (verdict, p);
 
             int best = -1;   // not NG: best of the other classes
             for (int i = 0; i < s.Scores.Length; i++)
@@ -1100,6 +1141,7 @@ namespace Image_Checker.WinForm
 
         private static float ReadNgThreshold(string modelPath)
         {
+            if (NgThresholdOverride > 0f && NgThresholdOverride < 1f) return NgThresholdOverride;
             try
             {
                 var json = Path.ChangeExtension(modelPath, ".json");
@@ -1117,7 +1159,10 @@ namespace Image_Checker.WinForm
             {
                 $"BasePath={_basePath}",
                 $"ModelPath={_modelPath}",
-                $"MonitorBasePath={_monitorBasePath}"
+                $"MonitorBasePath={_monitorBasePath}",
+                $"EnableReviewBand={(ReviewBandEnabled ? "true" : "false")}",
+                $"NgSure={NG_SURE.ToString("0.00", CultureInfo.InvariantCulture)}",
+                $"NgThresholdOverride={NgThresholdOverride.ToString("0.00", CultureInfo.InvariantCulture)}",
             });
         }
 
@@ -1356,7 +1401,8 @@ namespace Image_Checker.WinForm
             var reviewCount = _results.Count(r => r.PredictedLabel == "Review");
 
             lblStatus.Text = $"✅ Processed {imageFiles.Count} images in {duration.TotalSeconds:F1}s\n" +
-                             $"   OK: {okCount} | NG: {ngCount} | Review: {reviewCount}";
+               $"   OK: {okCount} | NG: {ngCount}" +
+               (ReviewBandEnabled ? $" | Review: {reviewCount}" : "");
         }
 
 
@@ -1404,23 +1450,29 @@ namespace Image_Checker.WinForm
         // === Filtering ===
         private void ApplyFilters(object sender, EventArgs e)
         {
+            PopulateGrid(FilterResults());
+        }
+
+        private List<ImageResult> FilterResults()
+        {
             var subSel = cbFolderFilter.SelectedItem?.ToString();
             var predSel = cbPredFilter.SelectedItem?.ToString();
 
-            var filtered = _results.Where(r =>
+            int hours = cbTimeFilter?.SelectedIndex ?? 0;          // 0 = all time, 1..4 = last N hours
+            DateTime? since = hours > 0 ? DateTime.Now.AddHours(-hours) : null;
+
+            return _results.Where(r =>
                 (subSel == "All" || subSel == null || r.Subfolder == subSel) &&
-                (predSel == "All" || predSel == null || r.PredictedLabel == predSel)
-            ).ToList();
-
-            PopulateGrid(filtered);
+                (predSel == "All" || predSel == null || r.PredictedLabel == predSel) &&
+                (since == null || r.ScannedAt >= since)).ToList();
         }
-
         private void PopulateGrid(List<ImageResult> results)
         {
             grid.DataSource = results
                 .Select(r => new
                 {
                     r.FileName,
+                    Scanned = r.ScannedAt.ToString("yyyy-MM-dd HH:mm:ss"),
                     r.ImagePath,
                     r.Subfolder,
                     Prediction = r.PredictedLabel,
@@ -1431,6 +1483,7 @@ namespace Image_Checker.WinForm
                 }).ToList();
             var whyCol = grid.Columns["Why"]; if (whyCol != null) whyCol.FillWeight = 450;
             var pathCol = grid.Columns["ImagePath"]; if (pathCol != null) pathCol.FillWeight = 120;
+            var timeCol = grid.Columns["Scanned"]; if (timeCol != null) timeCol.FillWeight = 110;
         }
 
         private void PopulateFilters()
@@ -1614,18 +1667,20 @@ namespace Image_Checker.WinForm
                     UpdateCorrectionCount();
 
                     // Refresh grid to show updated actual classification
-                    var currentFilter = new
-                    {
-                        Subfolder = cbFolderFilter.SelectedItem?.ToString(),
-                        Prediction = cbPredFilter.SelectedItem?.ToString()
-                    };
+                    //var currentFilter = new
+                    //{
+                    //    Subfolder = cbFolderFilter.SelectedItem?.ToString(),
+                    //    Prediction = cbPredFilter.SelectedItem?.ToString()
+                    //};
 
-                    var filtered = _results.Where(r =>
-                        (currentFilter.Subfolder == "All" || string.IsNullOrEmpty(currentFilter.Subfolder) || r.Subfolder == currentFilter.Subfolder) &&
-                        (currentFilter.Prediction == "All" || string.IsNullOrEmpty(currentFilter.Prediction) || r.PredictedLabel == currentFilter.Prediction)
-                    ).ToList();
+                    //var filtered = _results.Where(r =>
+                    //    (currentFilter.Subfolder == "All" || string.IsNullOrEmpty(currentFilter.Subfolder) || r.Subfolder == currentFilter.Subfolder) &&
+                    //    (currentFilter.Prediction == "All" || string.IsNullOrEmpty(currentFilter.Prediction) || r.PredictedLabel == currentFilter.Prediction)
+                    //).ToList();
 
-                    PopulateGrid(filtered);
+                    //PopulateGrid(filtered);
+
+                    ApplyFilters(this, EventArgs.Empty);
 
                     // Re-select the same row if possible
                     foreach (DataGridViewRow gridRow in grid.Rows)
@@ -2718,8 +2773,7 @@ namespace Image_Checker.WinForm
             var previous = cbCorrection.SelectedItem?.ToString();
             cbCorrection.Items.Clear();
 
-            // OK and NG are always available, plus any other class the model has predicted.
-            // "Review" is a status, not a class, so it is never offered as a correction label.
+            // "Review" is a status, not a class, so it is never offered as a correction label
             var labels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { "NG", "OK" };
             foreach (var l in _results.Select(r => r.PredictedLabel))
                 if (!string.IsNullOrWhiteSpace(l) && l != Predictor.UNKNOWN_LABEL && l != "Review")
@@ -2790,6 +2844,7 @@ namespace Image_Checker.WinForm
                 float confidence;
                 if (_activeModelType == ModelType.MlNet && _predictor != null)
                 {
+                    // OOD check first (keeps "not a valid weld image"), then the NG limit for the rest
                     (label, confidence) = _predictor.PredictWithConfidenceAndOodCheck(preprocessedPath);
                     if (label != Predictor.UNKNOWN_LABEL)
                         (label, confidence) = PredictAny(preprocessedPath);
@@ -2823,10 +2878,17 @@ namespace Image_Checker.WinForm
 
                 // ── Valid weld image ──────────────────────────────────────────────
                 string confidenceText = $"{confidence:P2}";
+                bool isReviewResult = label == "Review";
                 Color resultColor;
                 string emoji;
 
-                if (confidence >= 0.90f)
+                if (isReviewResult)
+                {
+                    resultColor = Color.FromArgb(255, 243, 224);
+                    emoji = "🟠";
+                }
+
+                else if(confidence >= 0.90f)
                 {
                     resultColor = Color.FromArgb(232, 245, 233);
                     emoji = "✅";
@@ -3509,18 +3571,18 @@ namespace Image_Checker.WinForm
             public string? Verdict { get; set; }
             public string? Why { get; set; }
             public string? SourceId { get; set; }
+            public DateTime ScannedAt { get; set; } = DateTime.Now;
         }
         private static (string Label, float Confidence) TorchWithReview(
-    TorchImageChecker.Prediction r, float sure, float low)
+     TorchImageChecker.Prediction r, float sure, float low)
         {
             var ngKv = r.ScoreMap.FirstOrDefault(kv =>
                 kv.Key.Equals("NG", StringComparison.OrdinalIgnoreCase));
-            if (ngKv.Key == null) return (r.Label, r.Confidence);   // model has no NG class
+            if (ngKv.Key == null) return (r.Label, r.Confidence);
 
             float ng = ngKv.Value;
-            float limit = Math.Max(sure, low);
-            if (ng >= limit) return ("NG", ng);
-            if (ng >= low) return ("Review", ng);
+            string? verdict = NgVerdict(ng, low);
+            if (verdict != null) return (verdict, ng);
 
             var ok = r.ScoreMap.Where(kv => kv.Key != ngKv.Key)
                                .OrderByDescending(kv => kv.Value).First();
@@ -3530,6 +3592,40 @@ namespace Image_Checker.WinForm
         {
             using var f = new Image_Checker.WinForm.ScrewPositionEditorForm();
             f.ShowDialog(this);
+        }
+
+        private ComboBox? cbTimeFilter;
+        private void EnsureTimeFilter()
+        {
+            if (cbTimeFilter != null) return;
+
+            cbTimeFilter = new ComboBox
+            {
+                Name = "cbTimeFilter",
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 120,
+                Font = cbPredFilter.Font,
+                Margin = cbPredFilter.Margin
+            };
+            cbTimeFilter.Items.AddRange(new object[]
+                { "All time", "Last 1 hour", "Last 2 hours", "Last 3 hours", "Last 4 hours" });
+            cbTimeFilter.SelectedIndex = 0;
+            cbTimeFilter.SelectedIndexChanged += ApplyFilters;
+
+            var parent = cbPredFilter.Parent!;
+            if (parent is FlowLayoutPanel)
+            {
+                parent.Controls.Add(cbTimeFilter);
+                parent.Controls.SetChildIndex(cbTimeFilter, parent.Controls.GetChildIndex(cbPredFilter) + 1);
+            }
+            else
+            {
+                // absolute layout: to the right of the prediction filter.
+                // If it overlaps another control, change this Location (or drag it in the designer later).
+                cbTimeFilter.Location = new Point(cbPredFilter.Right + 8, cbPredFilter.Top);
+                parent.Controls.Add(cbTimeFilter);
+                cbTimeFilter.BringToFront();
+            }
         }
     }
 }

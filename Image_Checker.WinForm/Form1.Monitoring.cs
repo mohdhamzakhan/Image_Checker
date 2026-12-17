@@ -128,6 +128,8 @@ namespace Image_Checker.WinForm
                     if (doc.RootElement.TryGetProperty("NgThreshold", out var t) && t.TryGetSingle(out var f) && f > 0f && f < 1f)
                         s.NgThreshold = f;
             }
+            if (NgThresholdOverride > 0f && NgThresholdOverride < 1f)
+                s.NgThreshold = NgThresholdOverride;
 
             switch (ext)
             {
@@ -530,7 +532,7 @@ namespace Image_Checker.WinForm
             MessageBox.Show(
                 $"Monitoring {_sources.Count} source(s):\n\n" +
                 string.Join("\n", _sources.Select(s =>
-                    $"• {s.Name} [{s.Type}]: {s.Profile.ResolveRoot(DateTime.Today)}" +
+                    $"• {s.Name} [{s.Type}] NG limit {s.NgThreshold:P0}: {s.Profile.ResolveRoot(DateTime.Today)}" +
                     (s.Profile.UseDateFolders ? $"  (format {s.Profile.DateFormat})" : "  (scanned directly)"))) +
                 (failed.Count > 0 ? "\n\nSkipped:\n" + string.Join("\n", failed) : "") +
                 "\n\nYou can add or remove folders at any time with 'Monitor Folders…'.\n" +
@@ -1114,10 +1116,8 @@ namespace Image_Checker.WinForm
                             return (sc.PredictedLabel, sc.Scores.Length == 0 ? 0f : sc.Scores.Max());
 
                         float p = sc.Scores[ng];
-                        float sure = Math.Max(NG_SURE, s.NgThreshold);
-
-                        if (p >= sure) return ("NG", p);
-                        if (p >= s.NgThreshold) return ("Review", p);
+                        string? verdict = NgVerdict(p, s.NgThreshold);
+                        if (verdict != null) return (verdict, p);
 
                         int best = -1;
                         for (int i = 0; i < sc.Scores.Length; i++)
