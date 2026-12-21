@@ -104,9 +104,15 @@ namespace Image_Checker.WinForm
 
         private static string? NgVerdict(float ngScore, float threshold)
         {
-            if (ngScore < threshold) return null;                 // not NG
-            if (!ReviewBandEnabled) return "NG";                  // classic behaviour: one threshold
-            return ngScore >= Math.Max(NG_SURE, threshold) ? "NG" : "Review";
+            float okScore = 1.0f - ngScore;
+
+            if (okScore < 0.50f)
+                return "NG";
+
+            if (okScore < 0.80f)
+                return "Review";
+
+            return "OK";
         }
 
         // Add USB light connection menu/button
