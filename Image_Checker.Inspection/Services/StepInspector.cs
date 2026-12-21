@@ -36,7 +36,7 @@ public sealed class StepResult
 }
 
 /// <summary>Holds one trained model per step and judges a camera frame for a given step.</summary>
-public sealed class StepInspector : IDisposable
+public sealed partial class StepInspector : IDisposable
 {
     private sealed class Loaded
     {

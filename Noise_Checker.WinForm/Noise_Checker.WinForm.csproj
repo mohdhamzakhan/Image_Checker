@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- use the same target framework as your other projects (net6.0-windows / net8.0-windows ...) -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Noise_Checker.WinForm</RootNamespace>
+    <AssemblyName>Noise_Checker</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- use the same Microsoft.ML version your Image_Checker project already uses -->
+    <PackageReference Include="Microsoft.ML" Version="6.0.0" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+</Project>

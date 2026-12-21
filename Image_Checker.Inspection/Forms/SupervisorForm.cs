@@ -11,7 +11,7 @@ namespace Image_Checker.Inspection.Forms;
 /// Supervisor screen. Scan the serial, then for each fixed side: show the side to the camera and press SPACE.
 /// An OK result moves to the next step automatically. NG / CHECK waits for: retake, override or reject.
 /// </summary>
-public sealed class SupervisorForm : Form
+public sealed partial class SupervisorForm : Form
 {
     private readonly CameraService _camera = new();
     private readonly StepInspector _inspector = new();

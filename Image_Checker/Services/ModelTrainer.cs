@@ -458,6 +458,15 @@ namespace Image_Checker.Services
                 ? "📸 Using grayscale processing (no transfer learning)"
                 : "🎨 Using RGB processing (transfer learning enabled)");
 
+            int featureCount = imageWidth * imageHeight * (isGray ? 1 : 3);
+            Console.WriteLine($"   • Features per image: {featureCount:N0} (no PCA)");
+            if (featureCount > 20_000 && (useFastTree || useLightGBM))
+            {
+                Console.WriteLine("   ⚠️ Too many features for FastTree/LightGBM without PCA - skipped. Use a smaller image to enable them.");
+                useFastTree = false;
+                useLightGBM = false;
+            }
+
             bool absolutePaths = AreImagePathsAbsolute(csvPath);
             Console.WriteLine($"📂 Path type: {(absolutePaths ? "Absolute" : "Relative")}");
 
@@ -502,15 +511,15 @@ namespace Image_Checker.Services
                     inputColumnName: "InputImage",
                     resizing: Microsoft.ML.Transforms.Image.ImageResizingEstimator.ResizingKind.IsoCrop))
                 .Append(_mlContext.Transforms.ExtractPixels(
-                    outputColumnName: "RawFeatures",
+                    outputColumnName: "Features",
                     inputColumnName: "ResizedImage",
                     interleavePixelColors: !isGray,
                     offsetImage: isGray ? 0f : 128f,
                     scaleImage: isGray ? 1f / 255f : 1f / 128f))
-                .Append(_mlContext.Transforms.ProjectToPrincipalComponents(
-                    outputColumnName: "Features",
-                    inputColumnName: "RawFeatures",
-                    rank: pcaRank))
+                //.Append(_mlContext.Transforms.ProjectToPrincipalComponents(
+                //    outputColumnName: "Features",
+                //    inputColumnName: "RawFeatures",
+                //    rank: pcaRank))
                 .Append(_mlContext.Transforms.Conversion.MapValueToKey(
                     "Label", nameof(ImageData.Label),
                     keyOrdinality: Microsoft.ML.Transforms.ValueToKeyMappingEstimator.KeyOrdinality.ByValue));
@@ -518,7 +527,7 @@ namespace Image_Checker.Services
             Console.WriteLine("   • Image loading");
             Console.WriteLine($"   • Resize to {imageWidth}x{imageHeight}");
             Console.WriteLine("   • Feature extraction");
-            Console.WriteLine($"   • PCA rank {pcaRank}");
+            //Console.WriteLine($"   • PCA rank {pcaRank}");
             Console.WriteLine($"   • Label encoding ({classLabels.Count} classes)");
 
             cancellationToken.ThrowIfCancellationRequested();
