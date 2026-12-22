@@ -102,17 +102,18 @@ namespace Image_Checker.WinForm
             _usbLight = new UsbLightController();
         }
 
-        private static string? NgVerdict(float ngScore, float threshold)
+        private const float OK_NG_BELOW = 0.50f;     // OK score below this           -> NG
+        private const float OK_SURE_FROM = 0.80f;    // OK score from this upwards    -> OK  
+
+        private static string OkVerdict(float okScore) =>
+                 okScore < OK_NG_BELOW ? "NG"
+               : okScore < OK_SURE_FROM ? "Review"
+               : "OK";
+
+        private static string NgVerdict(float ngScore, float threshold)
         {
             float okScore = 1.0f - ngScore;
-
-            if (okScore < 0.50f)
-                return "NG";
-
-            if (okScore < 0.80f)
-                return "Review";
-
-            return "OK";
+            return OkVerdict(okScore);
         }
 
         // Add USB light connection menu/button
@@ -144,6 +145,31 @@ namespace Image_Checker.WinForm
             return JsonSerializer.Deserialize<List<MonitorProfile>>(json)
                    ?? new List<MonitorProfile>();
         }
+
+        private static (string Label, float Confidence) DecideFromScores(string[]? classNames, float[] scores, string predictedLabel)
+        {
+            if (classNames == null)
+                return (predictedLabel, scores.Length == 0 ? 0f : scores.Max());
+
+            int ng = Array.FindIndex(classNames, n => n.Equals("NG", StringComparison.OrdinalIgnoreCase));
+            if (ng < 0 || ng >= scores.Length)
+                return (predictedLabel, scores.Length == 0 ? 0f : scores.Max());
+
+            int ok = Array.FindIndex(classNames, n => n.Equals("OK", StringComparison.OrdinalIgnoreCase));
+            float ngScore = scores[ng];
+            float okScore = ok >= 0 && ok < scores.Length ? scores[ok] : 1f - ngScore;   // two-class model: OK = 1 - NG
+
+            // another class (for example NoPart) that beats both OK and NG keeps its label
+            int other = -1;
+            for (int i = 0; i < scores.Length; i++)
+                if (i != ng && i != ok && (other < 0 || scores[i] > scores[other])) other = i;
+            if (other >= 0 && other < classNames.Length && scores[other] >= Math.Max(okScore, ngScore))
+                return (classNames[other], scores[other]);
+
+            string verdict = OkVerdict(okScore);
+            return verdict == "NG" ? ("NG", ngScore) : (verdict, okScore);
+        }
+
         private void MenuCorrections_Click(object? sender, EventArgs e)
         {
             throw new NotImplementedException();
@@ -1127,22 +1153,7 @@ namespace Image_Checker.WinForm
         private (string Label, float Confidence) PredictMlNetWithLimit(string imagePath)
         {
             var s = _predictor.PredictScores(imagePath);
-            int ng = s.ClassNames == null ? -1
-                : Array.FindIndex(s.ClassNames, n => n.Equals("NG", StringComparison.OrdinalIgnoreCase));
-            if (ng < 0 || ng >= s.Scores.Length)
-                return (s.PredictedLabel, s.Scores.Length == 0 ? 0f : s.Scores.Max());
-
-            float p = s.Scores[ng];
-            string? verdict = NgVerdict(p, _ngThreshold);
-            if (verdict != null) return (verdict, p);
-
-            int best = -1;   // not NG: best of the other classes
-            for (int i = 0; i < s.Scores.Length; i++)
-                if (i != ng && (best < 0 || s.Scores[i] > s.Scores[best])) best = i;
-
-            string label = best >= 0 && s.ClassNames != null && best < s.ClassNames.Length
-                ? s.ClassNames[best] : "OK";
-            return (label, best >= 0 ? s.Scores[best] : 1f - p);
+            return DecideFromScores(s.ClassNames, s.Scores, s.PredictedLabel);
         }
 
         private static float ReadNgThreshold(string modelPath)
@@ -3582,17 +3593,9 @@ namespace Image_Checker.WinForm
         private static (string Label, float Confidence) TorchWithReview(
      TorchImageChecker.Prediction r, float sure, float low)
         {
-            var ngKv = r.ScoreMap.FirstOrDefault(kv =>
-                kv.Key.Equals("NG", StringComparison.OrdinalIgnoreCase));
-            if (ngKv.Key == null) return (r.Label, r.Confidence);
-
-            float ng = ngKv.Value;
-            string? verdict = NgVerdict(ng, low);
-            if (verdict != null) return (verdict, ng);
-
-            var ok = r.ScoreMap.Where(kv => kv.Key != ngKv.Key)
-                               .OrderByDescending(kv => kv.Value).First();
-            return (ok.Key, ok.Value);
+            var names = r.ScoreMap.Keys.ToArray();
+            var scores = r.ScoreMap.Values.ToArray();
+            return DecideFromScores(names, scores, r.Label);
         }
         private void screwPositionToolStripMenuItem_Click(object sender, EventArgs e)
         {

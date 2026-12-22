@@ -977,7 +977,7 @@ namespace Image_Checker.WinForm
                 }
             }
             else if (isReview)
-                LogDiag($"[{s.Name}] REVIEW: {fileName} folder={groundTruth} NG score={confidence:P1}");
+                LogDiag($"[{s.Name}] REVIEW: {fileName} folder={groundTruth} OK score={confidence:P1}");
             else if (!isCorrect && !flat)
                 LogDiag($"[{s.Name}] UNSUPPORTED LABEL: {fileName} folder={groundTruth} prediction={cleanLabel}");
 
@@ -1056,7 +1056,7 @@ namespace Image_Checker.WinForm
             {
                 // Borderline: no USB light, no red flash - the operator checks the row in the grid.
                 ShowMonitorSummary(
-                    $"   Last: {tag}{fileName} is borderline (NG score {MismatchExplainer.Pct(confidence)}) - please review",
+                    $"   Last: {tag}{fileName} is borderline (OK score {MismatchExplainer.Pct(confidence)}) - please review",
                     Color.FromArgb(255, 243, 224));
                 if (flat) System.Media.SystemSounds.Exclamation.Play();
             }
@@ -1110,21 +1110,7 @@ namespace Image_Checker.WinForm
                 default:
                     {
                         var sc = s.Predictor!.PredictScores(path);
-                        int ng = sc.ClassNames == null ? -1
-                            : Array.FindIndex(sc.ClassNames, n => n.Equals("NG", StringComparison.OrdinalIgnoreCase));
-                        if (ng < 0 || ng >= sc.Scores.Length)
-                            return (sc.PredictedLabel, sc.Scores.Length == 0 ? 0f : sc.Scores.Max());
-
-                        float p = sc.Scores[ng];
-                        string? verdict = NgVerdict(p, s.NgThreshold);
-                        if (verdict != null) return (verdict, p);
-
-                        int best = -1;
-                        for (int i = 0; i < sc.Scores.Length; i++)
-                            if (i != ng && (best < 0 || sc.Scores[i] > sc.Scores[best])) best = i;
-
-                        return (best >= 0 && sc.ClassNames != null ? sc.ClassNames[best] : "OK",
-                                best >= 0 ? sc.Scores[best] : 1f - p);
+                        return DecideFromScores(sc.ClassNames, sc.Scores, sc.PredictedLabel);
                     }
             }
         }

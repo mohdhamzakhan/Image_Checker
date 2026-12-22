@@ -1,9 +1,13 @@
 using System.Globalization;
+using System.Windows.Forms;
 
 namespace Noise_Checker.WinForm;
 
-// Main window: top bar (microphone + model) and four tabs.
-// Live check / Collect sounds / Train model / Logs   (each tab lives in its own MainForm.*.cs file)
+// ─────────────────────────────────────────────────────────────────────────────
+//  Window shell: dark sidebar (navigation + active model), header with the
+//  microphone controls, and four pages.
+//  Pages live in MainForm.Live.cs / .Collect.cs / .Train.cs / .Logs.cs
+// ─────────────────────────────────────────────────────────────────────────────
 public sealed partial class MainForm : Form
 {
     private readonly AppSettings _s;
@@ -13,44 +17,110 @@ public sealed partial class MainForm : Form
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 100 };
     private bool _loadingUi;
     private System.Media.SoundPlayer? _player;
-
-    // top bar
-    private readonly ComboBox cbDevice = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-    private readonly Button btnMic = new() { Text = "🎤 Start microphone", AutoSize = true };
-    private readonly ProgressBar barLevel = new() { Width = 240, Height = 18, Minimum = 0, Maximum = 100 };
-    private readonly Label lblDb = new() { AutoSize = true, Text = "-- dB", Margin = new Padding(6, 8, 12, 0) };
-    private readonly Button btnLoadModel = new() { Text = "📂 Load model...", AutoSize = true };
-    private readonly Label lblModel = new() { AutoSize = true, Text = "No model loaded", Margin = new Padding(8, 8, 0, 0) };
-
-    private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
+    private int _page = -1;
 
     private static string LogDir => Path.Combine(AppContext.BaseDirectory, "NoiseLogs");
 
+    private static readonly string[] PageTitles = { "Live check", "Collect sounds", "Train model", "History" };
+    private static readonly string[] PageSubs =
+    {
+        "Listen to the line and judge every cycle: OK, NG or Review",
+        "Record normal (OK) and bad (NG) sounds straight into the training folders",
+        "Teach the model from the recorded sounds and test it honestly",
+        "Every NG and Review of a day, with the recorded clip to listen to"
+    };
+
+    // ── shell controls ──
+    private readonly NavButton[] _nav = new NavButton[4];
+    private readonly Panel[] _pages = new Panel[4];
+    private readonly Panel pageHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Page, Padding = new Padding(20, 18, 8, 6) };
+
+    private readonly Label lblPageTitle = new()
+    {
+        AutoSize = true,
+        Font = Theme.Display(19f),
+        ForeColor = Theme.Text,
+        Location = new Point(26, 11)
+    };
+    private readonly Label lblPageSub = new()
+    {
+        AutoSize = true,
+        Font = Theme.Body(9.5f),
+        ForeColor = Theme.Muted,
+        Location = new Point(28, 48)
+    };
+    private readonly ComboBox cbDevice = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210, Font = Theme.Body(10f) };
+    private readonly FlatButton btnMic = new() { Text = "🎤  Start microphone", Width = 180, Height = 40 };
+    private readonly LevelMeter meter = new() { Width = 230, Height = 26 };
+    private readonly Label lblDb = new()
+    {
+        Width = 60,
+        Height = 26,
+        TextAlign = ContentAlignment.MiddleLeft,
+        Font = Theme.Mono(9.5f),
+        ForeColor = Theme.Muted,
+        Text = "-- dB"
+    };
+
+    private readonly Label lblModelName = new()
+    {
+        Width = 184,
+        Height = 22,
+        Font = Theme.Body(10f, FontStyle.Bold),
+        ForeColor = Color.White,
+        BackColor = Theme.Ink,
+        Text = "No model loaded",
+        AutoEllipsis = true,
+        Location = new Point(24, 40)
+    };
+    private readonly Label lblModelInfo = new()
+    {
+        Width = 184,
+        Height = 52,
+        Font = Theme.Body(9f),
+        ForeColor = Theme.InkText,
+        BackColor = Theme.Ink,
+        Location = new Point(24, 64),
+        Text = "Train a model or load one."
+    };
+
     public MainForm()
     {
+        SuspendLayout();
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96f, 96f);
         Text = "Noise Checker";
-        Width = 1280;
-        Height = 820;
+        Font = Theme.Body(9.75f);
+        BackColor = Theme.Page;
+        MinimumSize = new Size(1260, 780);
+        Size = new Size(1460, 880);
         StartPosition = FormStartPosition.CenterScreen;
-        Font = new Font("Segoe UI", 9.5f);
 
         _s = AppSettings.Load();
 
-        var top = BuildTopBar();
-        tabs.TabPages.Add(BuildLiveTab());
-        tabs.TabPages.Add(BuildCollectTab());
-        tabs.TabPages.Add(BuildTrainTab());
-        tabs.TabPages.Add(BuildLogTab());
-        Controls.Add(tabs);
-        Controls.Add(top);
+        _pages[0] = BuildLivePage();
+        _pages[1] = BuildCollectPage();
+        _pages[2] = BuildTrainPage();
+        _pages[3] = BuildLogPage();
+        foreach (var p in _pages) pageHost.Controls.Add(p);
+
+        var header = BuildHeader();
+        var sidebar = BuildSidebar();
+        Controls.Add(pageHost);      // docking: fill first,
+        Controls.Add(header);        // then the top bar,
+        Controls.Add(sidebar);       // then the full-height sidebar
 
         _loadingUi = true;
         LoadDevices();
         ApplySettingsToUi();
+        UpdateModeUi();
         _loadingUi = false;
 
+        SetState(LiveState.Ready, "Load a model, start the microphone, then press Start checking.");
+        UpdateCounts();
+        ShowPage(0);
+
         btnMic.Click += BtnMic_Click;
-        btnLoadModel.Click += (_, _) => BrowseModel();
         _uiTimer.Tick += UiTimer_Tick;
         _uiTimer.Start();
 
@@ -58,7 +128,6 @@ public sealed partial class MainForm : Form
         {
             if (File.Exists(_s.ModelPath)) LoadModel(_s.ModelPath);
             UpdateDatasetCounts();
-            LoadLog();
         };
 
         FormClosing += (_, _) =>
@@ -68,46 +137,142 @@ public sealed partial class MainForm : Form
             ReadSettingsFromUi();
             _s.Save();
         };
+
+        ResumeLayout(true);
     }
 
     // ─────────────────────────────────────────────────────────────
-    //  Layout helpers
+    //  Sidebar
     // ─────────────────────────────────────────────────────────────
-    private static Label MakeLabel(string text) =>
-        new() { Text = text, AutoSize = true, Margin = new Padding(6, 8, 2, 0) };
-
-    private Control BuildTopBar()
+    private Control BuildSidebar()
     {
-        var p = new FlowLayoutPanel
+        var side = new Panel { Dock = DockStyle.Left, Width = 232, BackColor = Theme.Ink };
+
+        side.Controls.Add(new Label
         {
-            Dock = DockStyle.Top,
+            Text = "NOISE",
+            AutoSize = true,
+            Font = Theme.Display(24f),
+            ForeColor = Color.White,
+            BackColor = Theme.Ink,
+            Location = new Point(24, 20)
+        });
+        side.Controls.Add(new Label
+        {
+            Text = "CHECKER",
+            AutoSize = true,
+            Font = Theme.Display(24f),
+            ForeColor = Theme.AccentBright,
+            BackColor = Theme.Ink,
+            Location = new Point(24, 54)
+        });
+        side.Controls.Add(new Label
+        {
+            Text = "Acoustic inspection",
+            AutoSize = true,
+            Font = Theme.Body(9f),
+            ForeColor = Theme.InkText,
+            BackColor = Theme.Ink,
+            Location = new Point(26, 96)
+        });
+
+        string[] titles = { "Live check", "Collect sounds", "Train model", "History" };
+        string[] glyphs = { "◉", "●", "⚙", "☰" };
+        for (int i = 0; i < 4; i++)
+        {
+            int idx = i;
+            var b = new NavButton
+            {
+                Text = titles[i],
+                Glyph = glyphs[i],
+                Location = new Point(0, 140 + i * 50),
+                Size = new Size(232, 48),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            b.Click += (_, _) => ShowPage(idx);
+            _nav[i] = b;
+            side.Controls.Add(b);
+        }
+
+        // active model block (bottom)
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 176, BackColor = Theme.Ink };
+        bottom.Paint += (_, e) =>
+        {
+            using var p = new Pen(Theme.InkLine);
+            e.Graphics.DrawLine(p, 20, 0, bottom.Width - 20, 0);
+        };
+        bottom.Controls.Add(new Label
+        {
+            Text = "ACTIVE MODEL",
+            AutoSize = true,
+            Font = Theme.Body(8f, FontStyle.Bold),
+            ForeColor = Theme.InkText,
+            BackColor = Theme.Ink,
+            Location = new Point(24, 18)
+        });
+        bottom.Controls.Add(lblModelName);
+        bottom.Controls.Add(lblModelInfo);
+        var btnLoad = new FlatButton
+        {
+            Text = "Load model...",
+            Kind = FlatButton.Kinds.Dark,
+            Location = new Point(24, 126),
+            Size = new Size(184, 36)
+        };
+        btnLoad.Click += (_, _) => BrowseModel();
+        bottom.Controls.Add(btnLoad);
+        side.Controls.Add(bottom);
+        return side;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Header (page title + microphone)
+    // ─────────────────────────────────────────────────────────────
+    private Control BuildHeader()
+    {
+        var header = new Panel { Dock = DockStyle.Top, Height = 80, BackColor = Theme.Surface };
+        header.Paint += (_, e) =>
+        {
+            using var p = new Pen(Theme.Line);
+            e.Graphics.DrawLine(p, 0, header.Height - 1, header.Width, header.Height - 1);
+        };
+
+        var right = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8),
-            BackColor = Color.FromArgb(240, 244, 248)
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Padding = new Padding(0, 0, 18, 0),
+            BackColor = Theme.Surface
         };
-        barLevel.Margin = new Padding(12, 6, 0, 0);
-        p.Controls.Add(MakeLabel("Microphone:"));
-        p.Controls.Add(cbDevice);
-        p.Controls.Add(btnMic);
-        p.Controls.Add(barLevel);
-        p.Controls.Add(lblDb);
-        p.Controls.Add(btnLoadModel);
-        p.Controls.Add(lblModel);
-        return p;
+        cbDevice.Margin = new Padding(0, 25, 10, 0);
+        btnMic.Margin = new Padding(0, 20, 16, 0);
+        meter.Margin = new Padding(0, 27, 0, 0);
+        lblDb.Margin = new Padding(8, 27, 0, 0);
+        right.Controls.AddRange(new Control[] { cbDevice, btnMic, meter, lblDb });
+
+        header.Controls.Add(right);
+        header.Controls.Add(lblPageTitle);
+        header.Controls.Add(lblPageSub);
+        return header;
     }
 
-    private static void AddSetting(FlowLayoutPanel panel, string caption, Control c)
+    private void ShowPage(int i)
     {
-        panel.Controls.Add(new Label
+        if (i == _page) return;
+        _page = i;
+        for (int p = 0; p < _pages.Length; p++)
         {
-            Text = caption,
-            AutoSize = true,
-            MaximumSize = new Size(260, 0),
-            Margin = new Padding(3, 10, 3, 2)
-        });
-        c.Width = 250;
-        panel.Controls.Add(c);
+            _pages[p].Visible = p == i;
+            _nav[p].Active = p == i;
+        }
+        lblPageTitle.Text = PageTitles[i];
+        lblPageSub.Text = PageSubs[i];
+        meter.ShowTrigger = i == 0 && Mode == 1;
+        if (i == 1) UpdateDatasetCounts();
+        if (i == 3) LoadLog();
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -118,7 +283,7 @@ public sealed partial class MainForm : Form
 
     private void ApplySettingsToUi()
     {
-        cbMode.SelectedIndex = Math.Clamp(_s.ModeIndex, 0, 2);
+        segMode.SelectedIndex = Math.Clamp(_s.ModeIndex, 0, 2);
         SetNum(numCycle, _s.CycleSeconds);
         SetNum(numTrigger, _s.TriggerDb);
         SetNum(numSilence, _s.SilenceDb);
@@ -133,13 +298,12 @@ public sealed partial class MainForm : Form
         SetNum(numHop, _s.HopSeconds);
         SetNum(numRecall, _s.MinRecall);
 
-        lblDataset.Text = string.IsNullOrWhiteSpace(_s.DatasetRoot) ? "(not set)" : _s.DatasetRoot;
-        lblDatasetTrain.Text = lblDataset.Text;
+        ShowDatasetPath();
     }
 
     private void ReadSettingsFromUi()
     {
-        _s.ModeIndex = cbMode.SelectedIndex < 0 ? 1 : cbMode.SelectedIndex;
+        _s.ModeIndex = segMode.SelectedIndex < 0 ? 1 : segMode.SelectedIndex;
         _s.CycleSeconds = (double)numCycle.Value;
         _s.TriggerDb = (double)numTrigger.Value;
         _s.SilenceDb = (double)numSilence.Value;
@@ -171,6 +335,14 @@ public sealed partial class MainForm : Form
 
     private int PreferredRate => _predictor?.Info.Config.SampleRate ?? (int)numSr.Value;
 
+    private void UpdateMicButton()
+    {
+        bool on = _mic.IsRunning;
+        btnMic.Text = on ? "■  Stop microphone" : "🎤  Start microphone";
+        btnMic.Kind = on ? FlatButton.Kinds.Danger : FlatButton.Kinds.Primary;
+        meter.Active = on;
+    }
+
     private void BtnMic_Click(object? sender, EventArgs e)
     {
         if (_mic.IsRunning)
@@ -178,14 +350,14 @@ public sealed partial class MainForm : Form
             _checking = false;
             UpdateLiveButtons();
             _mic.Stop();
-            btnMic.Text = "🎤 Start microphone";
+            UpdateMicButton();
             return;
         }
 
         try
         {
             _mic.Start(cbDevice.SelectedIndex - 1, PreferredRate);
-            btnMic.Text = "⏹ Stop microphone";
+            UpdateMicButton();
         }
         catch (Exception ex)
         {
@@ -195,12 +367,12 @@ public sealed partial class MainForm : Form
 
     private void BrowseModel()
     {
+        string? dir = Path.GetDirectoryName(_s.ModelPath);
         using var dlg = new OpenFileDialog
         {
             Title = "Select a noise model",
             Filter = "Noise model (noise_model_*.zip)|*.zip|All files|*.*",
-            InitialDirectory = Directory.Exists(Path.GetDirectoryName(_s.ModelPath) ?? "")
-                ? Path.GetDirectoryName(_s.ModelPath)! : AppContext.BaseDirectory
+            InitialDirectory = !string.IsNullOrEmpty(dir) && Directory.Exists(dir) ? dir : AppContext.BaseDirectory
         };
         if (dlg.ShowDialog(this) == DialogResult.OK) LoadModel(dlg.FileName);
     }
@@ -215,8 +387,10 @@ public sealed partial class MainForm : Form
             _s.ModelPath = path;
             _s.Save();
 
-            lblModel.Text = $"Model: {Path.GetFileName(path)}   |   NG threshold {p.Info.NgThreshold:0.00}   |   " +
-                            $"{p.Info.Config.SampleRate} Hz   |   trained on {p.Info.OkClips} OK + {p.Info.NgClips} NG clips";
+            lblModelName.Text = Path.GetFileName(path);
+            lblModelInfo.Text =
+                $"NG limit {p.Info.NgThreshold:0.00}  ·  {p.Info.Config.SampleRate / 1000.0:0.#} kHz\r\n" +
+                $"Trained on {p.Info.OkClips} OK + {p.Info.NgClips} NG clips\r\n{p.Info.Created}";
         }
         catch (Exception ex)
         {
@@ -243,9 +417,49 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private static string Inv(double v, string fmt) => v.ToString(fmt, CultureInfo.InvariantCulture);
-
     private static bool IsAudio(string file) =>
         new[] { ".wav", ".mp3", ".m4a", ".aac", ".wma", ".flac", ".aiff" }
             .Contains(Path.GetExtension(file).ToLowerInvariant());
+
+    /// <summary>A form row: caption on the left, input on the right.</summary>
+    private static Control Field(string caption, Control input, int width = 296, int height = 44)
+    {
+        var row = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Width = width,
+            Height = height,
+            Margin = new Padding(0, 1, 0, 1),
+            BackColor = Theme.Surface
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100f));
+        row.Controls.Add(new Label
+        {
+            Text = caption,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Theme.Text,
+            Font = Theme.Body(9.5f),
+            BackColor = Theme.Surface
+        }, 0, 0);
+        input.Anchor = AnchorStyles.Right;
+        input.Width = 94;
+        row.Controls.Add(input, 1, 0);
+        return row;
+    }
+
+    private static Label Section(string text, int width = 296) => new()
+    {
+        Text = text,
+        AutoSize = false,
+        Width = width,
+        Height = 28,
+        ForeColor = Theme.Muted,
+        Font = Theme.Body(8.5f, FontStyle.Bold),
+        TextAlign = ContentAlignment.BottomLeft,
+        Margin = new Padding(0, 8, 0, 2),
+        BackColor = Theme.Surface
+    };
 }
