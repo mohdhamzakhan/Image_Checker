@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using static Image_Checker.Services.IncrementalModelTrainer;
+using Image_Checker.WinForm.Auth;
+
 
 namespace Image_Checker.WinForm
 {
@@ -94,7 +96,7 @@ namespace Image_Checker.WinForm
                 f.Show(this);
             };
             menuFile.DropDownItems.Add(miLogs);
-
+            BuildSettingsMenu();
             EnsureMonitorSourcesButton();
             EnsureTimeFilter();
             LoadConfiguration();
@@ -119,6 +121,7 @@ namespace Image_Checker.WinForm
         // Add USB light connection menu/button
         private void MenuConnectUsbLight_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             ConnectUsbLight();
         }
         private List<MonitorProfile> LoadMonitorProfilesForStatistics()
@@ -192,6 +195,7 @@ namespace Image_Checker.WinForm
 
         private void MenuEvaluateModel_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             if (_activeModelType == ModelType.MlNet)
             {
                 MessageBox.Show(
@@ -265,6 +269,7 @@ namespace Image_Checker.WinForm
         //private int _rootIgnoredReported = 0;
         private void BtnTestUsbPortControl_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             Console.WriteLine("\n" + new string('=', 60));
             Console.WriteLine("STARTING USB PORT POWER CONTROL TEST");
             Console.WriteLine(new string('=', 60) + "\n");
@@ -313,6 +318,7 @@ namespace Image_Checker.WinForm
 
         private void BtnConnectUsbHub_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             if (_usbPortController != null && _usbPortController.IsConnected)
             {
                 MessageBox.Show(
@@ -551,6 +557,7 @@ namespace Image_Checker.WinForm
 
         private void BtnCyclePort_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             if (_usbPortController == null || !_usbPortController.IsConnected)
             {
                 MessageBox.Show(
@@ -756,6 +763,7 @@ namespace Image_Checker.WinForm
 
         private void OpenCorrectionsManager()
         {
+            if (!AdminAuth.Require(this)) return;
             if (string.IsNullOrEmpty(_basePath))
             {
                 MessageBox.Show(
@@ -861,6 +869,7 @@ namespace Image_Checker.WinForm
 
         private void MenuVerifySetup_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             if (string.IsNullOrEmpty(_basePath))
             {
                 MessageBox.Show("Base path not configured.", "Setup Check",
@@ -935,6 +944,7 @@ namespace Image_Checker.WinForm
 
         private void SelectExistingModel()
         {
+            if (!AdminAuth.Require(this)) return;
             using var dialog = new OpenFileDialog
             {
                 Filter = "All Supported Models (*.zip;*.bin;*.onnx)|*.zip;*.bin;*.onnx" +
@@ -1270,6 +1280,7 @@ namespace Image_Checker.WinForm
 
         private void OpenModelBuilder()
         {
+            if (!AdminAuth.Require(this)) return;
             var builderForm = new ModelBuilderForm();
             builderForm.ShowDialog();
 
@@ -1288,12 +1299,14 @@ namespace Image_Checker.WinForm
 
         private void MenuSelectModel_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             LoadConfiguration();
             SelectExistingModel();
         }
 
         private void MenuChangeBasePath_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             using var dialog = new FolderBrowserDialog
             {
                 Description = "Select base folder for corrections and incremental training"
@@ -1565,6 +1578,7 @@ namespace Image_Checker.WinForm
         [SupportedOSPlatform("Windows10.0.19041")]
         private async void MenuTrainScrewModel_Click(object? sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             string? raw = PromptForFolder("Select the ScrewRaw folder (contains positions.json and OK / Missing_S1 ... folders)");
             if (raw == null) return;
 
@@ -3599,6 +3613,7 @@ namespace Image_Checker.WinForm
         }
         private void screwPositionToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             using var f = new Image_Checker.WinForm.ScrewPositionEditorForm();
             f.ShowDialog(this);
         }

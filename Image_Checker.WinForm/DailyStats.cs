@@ -1,4 +1,4 @@
-﻿﻿using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
@@ -720,6 +720,7 @@ namespace Image_Checker.WinForm
             return true;
         }
 
+
         /// <summary>The next CSV field of a row: "quoted" (with "" for a quote) or plain.</summary>
         private static bool NextField(ReadOnlySpan<char> s, ref int pos, out ReadOnlySpan<char> field, out bool escaped)
         {
@@ -822,3 +823,4 @@ namespace Image_Checker.WinForm
         }
     }
 }
+

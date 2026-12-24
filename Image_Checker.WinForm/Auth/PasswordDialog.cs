@@ -1,4 +1,4 @@
-﻿using Image_Checker.WinForm.Styling;
+using Image_Checker.WinForm.Styling;
 
 namespace Image_Checker.WinForm.Auth;
 
@@ -78,17 +78,12 @@ internal sealed class PasswordDialog : Form
         {
             Controls.Add(new Label
             {
-                Text = caption,
-                Location = new Point(28, y),
-                AutoSize = true,
-                ForeColor = AppTheme.Muted,
+                Text = caption, Location = new Point(28, y), AutoSize = true, ForeColor = AppTheme.Muted,
                 Font = AppTheme.F(AppTheme.BodyFont, 9f)
             });
             var tb = new TextBox
             {
-                Location = new Point(28, y + 22),
-                Width = 384,
-                UseSystemPasswordChar = true,
+                Location = new Point(28, y + 22), Width = 384, UseSystemPasswordChar = true,
                 Font = AppTheme.F(AppTheme.BodyFont, 11f)
             };
             _boxes.Add(tb);

@@ -1,4 +1,4 @@
-﻿using Image_Checker.WinForm.Auth;
+using Image_Checker.WinForm.Auth;
 using Image_Checker.WinForm.Styling;
 
 namespace Image_Checker.WinForm
@@ -21,12 +21,14 @@ namespace Image_Checker.WinForm
             menuStrip.GripStyle = ToolStripGripStyle.Hidden;
             menuStrip.BackColor = AppTheme.Ink;
             menuStrip.ForeColor = Color.White;
-            menuStrip.Padding = new Padding(8, 4, 0, 4);
+            menuStrip.Padding = new Padding(8, 4, 0,4);
 
             menuFile.Text = "Settings";
             menuFile.Tag = new MenuMeta { Glyph = "⚙", TopLevel = true };
             menuFile.Font = AppTheme.F(AppTheme.BodyFont, 10.5f, FontStyle.Bold);
-            menuFile.Padding = new Padding(4, 3, 10, 3);
+            menuFile.AutoSize = true;
+            menuFile.Padding = new Padding(8, 0, 18, 3);
+            menuFile.Overflow = ToolStripItemOverflow.Never;
 
             // drop-down
             var dd = (ToolStripDropDownMenu)menuFile.DropDown;
@@ -35,7 +37,9 @@ namespace Image_Checker.WinForm
             dd.ShowCheckMargin = false;
             dd.BackColor = AppTheme.Ink;
             dd.Padding = new Padding(0, 6, 0, 8);
-            dd.MinimumSize = new Size(350, 0);
+            dd.MinimumSize = new Size(380, 0);
+            dd.AutoSize = true;
+            dd.Padding = new Padding(0, 6, 0, 8);
             menuFile.DropDownItems.Clear();
 
             // ── MODEL ──
@@ -105,14 +109,19 @@ namespace Image_Checker.WinForm
             return item;
         }
 
-        private static ToolStripLabel Header(string text) => new(text)
+        private static ToolStripMenuItem Header(string text)
         {
-            Tag = new MenuMeta { Header = true },
-            Font = AppTheme.F(AppTheme.BodyFont, 8f, FontStyle.Bold),
-            Padding = new Padding(0, 8, 0, 2),
-            AutoSize = true,
-            Enabled = false
-        };
+            return new ToolStripMenuItem(text.ToUpperInvariant())
+            {
+                Tag = new MenuMeta { Header = true },
+                Font = AppTheme.F(AppTheme.BodyFont, 8.5f, FontStyle.Bold),
+                Padding = new Padding(12, 8, 12, 4),
+                AutoSize = true,
+                Enabled = false,
+                ForeColor = Color.FromArgb(150, 160, 175),
+                BackColor = AppTheme.Ink
+            };
+        }
 
         // ─────────────────────────────────────────────────────────────
         //  Entries that used to be lambdas in the constructor

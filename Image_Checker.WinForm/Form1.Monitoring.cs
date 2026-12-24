@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Auth;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -232,6 +233,7 @@ namespace Image_Checker.WinForm
         // Wire this to a new button "btnMonitorSources" (text: "Monitor Folders…")
         private void BtnMonitorSources_Click(object? sender, EventArgs e)
         {
+            if (!AdminAuth.Require(this)) return;
             if (_sources.Count > 0)
             {
                 MessageBox.Show("Stop monitoring before editing the folders.", "Monitoring is running",

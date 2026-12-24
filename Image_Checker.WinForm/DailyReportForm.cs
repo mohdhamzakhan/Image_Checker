@@ -1,4 +1,5 @@
-﻿using System.Drawing.Imaging;
+﻿using System.Diagnostics;
+using System.Drawing.Imaging;
 using Image_Checker.Services;
 
 namespace Image_Checker.WinForm
@@ -35,6 +36,7 @@ namespace Image_Checker.WinForm
         private readonly Label lblPredTotal = new(), lblPredOk = new(), lblPredNg = new(), lblFalse = new(), lblMiss = new();
         private readonly Label capExtra = new();
         private readonly ProgressBar progress = new();
+        private readonly CheckBox chkRescan = new() { Text = "Re-scan folders", AutoSize = true };
         private readonly PieChartControl pieActual = new(), piePredicted = new(), pieSecond = new();
         private readonly ConfusionMatrixControl matrix = new();
         private readonly StackedBarChartControl barHours = new();
@@ -151,10 +153,17 @@ namespace Image_Checker.WinForm
             btnShow = MakeButton("Show report", 130, async (_, _) => await ShowDayAsync(), true);
             btnShow.Margin = new Padding(Inner, 0, 0, Inner);
 
+            // ignore the saved results of earlier reports and read the folders / logs again
+            chkRescan.Anchor = AnchorStyles.Right;
+            chkRescan.Margin = new Padding(0, 0, Inner, Inner);
+            new ToolTip().SetToolTip(chkRescan,
+                "Finished days are remembered so the next report is quick.\nTick this if images were added to an old day later.");
+
             t.Controls.Add(HeaderLabel("Shift date"), 0, 0);
             t.Controls.Add(dtpDay, 1, 0);
             t.Controls.Add(HeaderLabel("Shift"), 2, 0);
             t.Controls.Add(cmbShift, 3, 0);
+            t.Controls.Add(chkRescan, 4, 0);
             t.Controls.Add(btnShow, 5, 0);
             t.Controls.Add(HeaderLabel("Data"), 0, 1);
             t.Controls.Add(cmbSource, 1, 1);
@@ -408,6 +417,7 @@ namespace Image_Checker.WinForm
             var (start, end, title) = Shifts.Window(day, kind);
             bool splitByShift = kind == ShiftKind.All || kind == ShiftKind.CalendarDay;
             var sourceNames = new HashSet<string>(profiles.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+            bool rescan = chkRescan.Checked;
 
             if (folders && profiles.Count == 0)
             {
@@ -425,23 +435,26 @@ namespace Image_Checker.WinForm
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
             int id = ++_loadId;
+            var total = Stopwatch.StartNew();
 
             progress.Visible = true;
             lblStatus.ForeColor = Grey;
-            lblStatus.Text = "Counting images...";
+            lblStatus.Text = "Step 1 of 3: counting the images in the date folders ...";
             lblTitle.Text = $"Loading {title}, {day:dd MMM yyyy} ...";
 
-            void Report(int n)
+            // all status texts go through here: safe from the worker threads, ignored when a newer request runs
+            void Post(string text)
             {
                 try
                 {
                     BeginInvoke(new Action(() =>
                     {
-                        if (id == _loadId) lblStatus.Text = $"Counting images... {n:N0} found so far";
+                        if (id == _loadId) lblStatus.Text = text;
                     }));
                 }
                 catch { /* window closed */ }
             }
+            void Report(int n) => Post($"Step 1 of 3: counting the images in the date folders ... {n:N0} found so far");
 
             try
             {
@@ -449,16 +462,24 @@ namespace Image_Checker.WinForm
                 {
                     if (!folders) return DailyStatsReader.FromInspectionLog(logPath, start, end, title);
 
+                    var sw = Stopwatch.StartNew();
                     var scans = new List<DayScan>();
                     for (var d = start.Date; d < end && d <= DateTime.Today; d = d.AddDays(1))
-                        scans.Add(DailyStatsReader.ScanDay(profiles, d, Report, ct));
+                        scans.Add(DailyStatsReader.ScanDay(profiles, d, Report, ct, rescan));
                     var built = DailyStatsReader.Build(scans, start, end, title, splitByShift);
-                    built.Prediction = DailyStatsReader.ReadPredictions(_predictionDir, sourceNames, start, end);
+                    built.FoldersSeconds = sw.Elapsed.TotalSeconds;
+
+                    Post("Step 2 of 3: reading the prediction logs ...");
+                    sw.Restart();
+                    built.Prediction = DailyStatsReader.ReadPredictions(_predictionDir, sourceNames, start, end, ct, rescan);
+                    built.PredictionSeconds = sw.Elapsed.TotalSeconds;
                     return built;
                 }, ct);
 
                 if (id != _loadId) return;     // a newer request is already running
-                Render(stats, folders);
+                stats.TotalSeconds = total.Elapsed.TotalSeconds;
+                lblStatus.Text = "Step 3 of 3: drawing the report ...";
+                Render(stats, folders);        // writes the final status line, including how long it took
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
@@ -466,7 +487,7 @@ namespace Image_Checker.WinForm
                 if (id == _loadId)
                 {
                     lblStatus.ForeColor = Red;
-                    lblStatus.Text = "Could not build the report: " + ex.Message;
+                    lblStatus.Text = "Could not build the report: " + ex.GetBaseException().Message;
                 }
             }
             finally
@@ -546,7 +567,8 @@ namespace Image_Checker.WinForm
             lblStatus.ForeColor = Grey;
             lblStatus.Text = (total == 0 ? "No scans found in this period." : $"{total:N0} scans.") +
                              (predictionNote.Length > 0 ? "  " + predictionNote : "") +
-                             (s.Note.Length > 0 ? "  " + s.Note : "");
+                             (s.Note.Length > 0 ? "  " + s.Note : "") +
+                             (s.TimingNote().Length > 0 ? "  " + s.TimingNote() : "");
         }
 
         /// <summary>Fills the "system" cards, the predicted pie and the matrix. Returns a note for the status line.</summary>
@@ -646,3 +668,5 @@ namespace Image_Checker.WinForm
             MessageBox.Show(this, text, "Daily report", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 }
+
+
