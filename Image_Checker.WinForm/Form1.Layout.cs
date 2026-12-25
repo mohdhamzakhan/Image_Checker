@@ -23,6 +23,11 @@ namespace Image_Checker.WinForm
         private T? FindControl<T>(string name) where T : Control =>
             Controls.Find(name, true).FirstOrDefault() as T;
 
+        // Scales 96-DPI pixel values so controls built after InitializeComponent() match Windows DPI scaling
+        // (keeps 1366x768 @ 100% identical while preventing clipping on 1920x1200 @ 125%-150% displays)
+        private float DpiScale => DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        private int S(int px) => (int)Math.Round(px * DpiScale);
+
         private void ApplyNoiseCheckerLayout()
         {
             if (_layoutApplied) return;
@@ -34,11 +39,11 @@ namespace Image_Checker.WinForm
                 BackColor = AppTheme.Page;
                 Font = AppTheme.Body(9.75f);
 
-                // Respect smaller screens like 1366x768 so the form never exceeds the working area
+                // Respect both 1366x768 and high-DPI 1920x1200 screens without exceeding the working area
                 var workArea = Screen.FromControl(this).WorkingArea;
-                MinimumSize = new Size(Math.Min(1180, workArea.Width), Math.Min(660, workArea.Height));
-                if (Width < 1360) Width = Math.Min(1360, workArea.Width);
-                if (Height < 840) Height = Math.Min(840, workArea.Height);
+                MinimumSize = new Size(Math.Min(S(1180), workArea.Width), Math.Min(S(660), workArea.Height));
+                if (Width < S(1360)) Width = Math.Min(S(1360), workArea.Width);
+                if (Height < S(840)) Height = Math.Min(S(840), workArea.Height);
 
                 // Controls created by code (not in the designer) are found by name
                 var btnSources = FindControl<Button>("btnMonitorSources");
@@ -73,7 +78,7 @@ namespace Image_Checker.WinForm
             var side = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 260,                    // narrowed from 296 to give more room to Results
+                Width = S(260),                 // scales cleanly on 1920x1200 high-DPI while staying 260px on 1366x768
                 BackColor = AppTheme.Ink
             };
 
@@ -83,7 +88,7 @@ namespace Image_Checker.WinForm
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
                 BackColor = AppTheme.Ink,
-                Padding = new Padding(12, 14, 12, 10)
+                Padding = new Padding(S(12), S(14), S(12), S(10))
             };
 
             void AddTopControl(Control c)
@@ -100,7 +105,7 @@ namespace Image_Checker.WinForm
                 Font = font,
                 ForeColor = color,
                 BackColor = AppTheme.Ink,
-                Padding = new Padding(4, 0, 0, bottomPad)
+                Padding = new Padding(S(4), 0, 0, S(bottomPad))
             };
 
             AddTopControl(MakeLabel("IMAGE", AppTheme.Display(21f), Color.White, 0));
@@ -113,8 +118,8 @@ namespace Image_Checker.WinForm
                 var wrap = new Panel
                 {
                     Dock = DockStyle.Top,
-                    Height = 52,                // 42px button + 10px gap below
-                    Padding = new Padding(0, 0, 0, 10),
+                    Height = S(52),             // 42px button + 10px gap below (scaled for DPI)
+                    Padding = new Padding(0, 0, 0, S(10)),
                     BackColor = AppTheme.Ink
                 };
                 b.Dock = DockStyle.Fill;
@@ -133,35 +138,47 @@ namespace Image_Checker.WinForm
             // Hide USB light status so it is not shown in the sidebar
             lblUsbLightStatus.Visible = false;
 
-            // ── Bottom section (active model + update the model card) ──
-            var bottom = new Panel
+            // ── Bottom section (auto-sized so ACTIVE MODEL + Update card are never clipped at high DPI) ──
+            var bottom = new TableLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 286,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 3,
                 BackColor = AppTheme.Ink,
-                Padding = new Padding(12, 12, 12, 12)
+                Padding = new Padding(S(12), S(12), S(12), S(12)),
+                Margin = new Padding(0)
             };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             bottom.Paint += (_, e) =>
             {
                 using var p = new Pen(AppTheme.InkLine);
-                e.Graphics.DrawLine(p, 12, 0, bottom.Width - 12, 0);
+                e.Graphics.DrawLine(p, S(12), 0, bottom.Width - S(12), 0);
             };
 
-            void AddBottomControl(Control c)
+            var lblModelTitle = new Label
             {
-                bottom.Controls.Add(c);
-                c.BringToFront();
-            }
-
-            AddBottomControl(MakeLabel("ACTIVE MODEL", AppTheme.Body(8f, FontStyle.Bold), AppTheme.InkText, 6));
+                Text = "ACTIVE MODEL",
+                AutoSize = true,
+                Font = AppTheme.Body(8f, FontStyle.Bold),
+                ForeColor = AppTheme.InkText,
+                BackColor = AppTheme.Ink,
+                Margin = new Padding(S(4), 0, 0, S(6))
+            };
+            bottom.Controls.Add(lblModelTitle, 0, 0);
 
             var chip = new Card
             {
                 OuterColor = AppTheme.Ink,
-                Dock = DockStyle.Top,
-                Height = 72,
-                Padding = new Padding(8),
-                Margin = new Padding(0)
+                Dock = DockStyle.Fill,
+                Height = S(72),
+                MinimumSize = new Size(0, S(72)),
+                Padding = new Padding(S(8)),
+                Margin = new Padding(0, 0, 0, S(10))
             };
             lblModelInfo.Dock = DockStyle.Fill;
             lblModelInfo.AutoSize = false;
@@ -169,17 +186,17 @@ namespace Image_Checker.WinForm
             lblModelInfo.MinimumSize = Size.Empty;
             lblModelInfo.TextAlign = ContentAlignment.MiddleLeft;
             lblModelInfo.Font = AppTheme.Body(9.5f, FontStyle.Bold);
-            lblModelInfo.Padding = new Padding(4);
+            lblModelInfo.Padding = new Padding(S(4));
             chip.Controls.Add(lblModelInfo);
-            AddBottomControl(chip);
-
-            AddBottomControl(new Panel { Dock = DockStyle.Top, Height = 10, BackColor = AppTheme.Ink });
+            bottom.Controls.Add(chip, 0, 1);
 
             var updateCard = BuildUpdateCard();
             updateCard.OuterColor = AppTheme.Ink;
-            updateCard.Dock = DockStyle.Top;
-            updateCard.Height = 158;
-            AddBottomControl(updateCard);
+            updateCard.Dock = DockStyle.Fill;
+            updateCard.Height = S(162);
+            updateCard.MinimumSize = new Size(0, S(162));
+            updateCard.Margin = new Padding(0);
+            bottom.Controls.Add(updateCard, 0, 2);
 
             side.Controls.Add(top);             // Fill first, then Bottom
             side.Controls.Add(bottom);
@@ -191,7 +208,7 @@ namespace Image_Checker.WinForm
         // ─────────────────────────────────────────────────────────────
         private Panel BuildHeader(ComboBox? cbTime)
         {
-            var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = AppTheme.Surface };
+            var header = new Panel { Dock = DockStyle.Top, Height = S(72), BackColor = AppTheme.Surface };
             header.Paint += (_, e) =>
             {
                 using var p = new Pen(AppTheme.Line);
@@ -205,7 +222,7 @@ namespace Image_Checker.WinForm
                 Font = AppTheme.Display(18f),
                 ForeColor = AppTheme.Text,
                 BackColor = AppTheme.Surface,
-                Location = new Point(22, 8)
+                Location = new Point(S(22), S(8))
             });
             header.Controls.Add(new Label
             {
@@ -214,7 +231,7 @@ namespace Image_Checker.WinForm
                 Font = AppTheme.Body(9f),
                 ForeColor = AppTheme.Muted,
                 BackColor = AppTheme.Surface,
-                Location = new Point(24, 42)
+                Location = new Point(S(24), S(42))
             });
 
             var right = new FlowLayoutPanel
@@ -224,7 +241,7 @@ namespace Image_Checker.WinForm
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = false,
                 FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(0, 0, 12, 0),
+                Padding = new Padding(0, 0, S(12), 0),
                 BackColor = AppTheme.Surface
             };
             right.Controls.Add(FilterGroup("FOLDER", cbFolderFilter, 160));
@@ -234,9 +251,9 @@ namespace Image_Checker.WinForm
             return header;
         }
 
-        private static Control FilterGroup(string caption, ComboBox cb, int width)
+        private Control FilterGroup(string caption, ComboBox cb, int width)
         {
-            var p = new Panel { Size = new Size(width + 10, 56), Margin = new Padding(0, 8, 8, 0), BackColor = AppTheme.Surface };
+            var p = new Panel { Size = new Size(S(width + 10), S(56)), Margin = new Padding(0, S(8), S(8), 0), BackColor = AppTheme.Surface };
             p.Controls.Add(new Label
             {
                 Text = caption,
@@ -251,7 +268,7 @@ namespace Image_Checker.WinForm
             cb.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             cb.Margin = new Padding(0);
             cb.Font = AppTheme.Body(9.5f);
-            cb.SetBounds(0, 20, width, 28);
+            cb.SetBounds(0, S(20), S(width), S(28));
             return p;
         }
 
@@ -266,10 +283,10 @@ namespace Image_Checker.WinForm
                 ColumnCount = 1,
                 RowCount = 2,
                 BackColor = AppTheme.Page,
-                Padding = new Padding(16, 12, 14, 10)
+                Padding = new Padding(S(16), S(12), S(14), S(10))
             };
             // KPI row on top; the main content area takes all remaining height
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 82f));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(82)));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             // ── number tiles ──
@@ -279,7 +296,7 @@ namespace Image_Checker.WinForm
                 ColumnCount = 5,
                 RowCount = 1,
                 BackColor = AppTheme.Page,
-                Margin = new Padding(0, 0, 0, 10)
+                Margin = new Padding(0, 0, 0, S(10))
             };
             for (int i = 0; i < 5; i++) kpi.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
             _tImages = new StatTile { Caption = "In the list", Accent = AppTheme.Info, Dock = DockStyle.Fill };
@@ -290,7 +307,7 @@ namespace Image_Checker.WinForm
             var tiles = new[] { _tImages, _tOk, _tNg, _tReview, _tCorrections };
             for (int i = 0; i < tiles.Length; i++)
             {
-                tiles[i].Margin = new Padding(0, 0, i == tiles.Length - 1 ? 0 : 10, 0);
+                tiles[i].Margin = new Padding(0, 0, i == tiles.Length - 1 ? 0 : S(10), 0);
                 kpi.Controls.Add(tiles[i], i, 0);
             }
             body.Controls.Add(kpi, 0, 0);
@@ -305,7 +322,7 @@ namespace Image_Checker.WinForm
                 Margin = new Padding(0)
             };
             content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 404f));
+            content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(404)));
 
             // Left column: Results card on top, compact Status card tucked underneath
             var leftCol = new TableLayoutPanel
@@ -314,19 +331,19 @@ namespace Image_Checker.WinForm
                 ColumnCount = 1,
                 RowCount = 2,
                 BackColor = AppTheme.Page,
-                Margin = new Padding(0, 0, 12, 0)
+                Margin = new Padding(0, 0, S(12), 0)
             };
             leftCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             leftCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            leftCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 124f));
+            leftCol.RowStyles.Add(new RowStyle(SizeType.Absolute, S(124)));
 
             var results = new Card
             {
                 Dock = DockStyle.Fill,
                 Title = "Results",
                 Hint = "select a row to see its image",
-                Padding = new Padding(8, 50, 8, 8),
-                Margin = new Padding(0, 0, 0, 10)
+                Padding = new Padding(S(8), S(50), S(8), S(8)),
+                Margin = new Padding(0, 0, 0, S(10))
             };
             grid.Dock = DockStyle.Fill;
             GridSkin.Apply(grid);
@@ -342,7 +359,7 @@ namespace Image_Checker.WinForm
                 Dock = DockStyle.Fill,
                 Title = "Status",
                 Hint = "monitoring, alerts and messages",
-                Padding = new Padding(10, 50, 10, 8),
+                Padding = new Padding(S(10), S(50), S(10), S(8)),
                 Margin = new Padding(0)
             };
             lblStatus.Dock = DockStyle.Fill;
@@ -350,7 +367,7 @@ namespace Image_Checker.WinForm
             lblStatus.MinimumSize = Size.Empty;
             lblStatus.BorderStyle = BorderStyle.None;
             lblStatus.Font = AppTheme.Body(9.5f);
-            lblStatus.Padding = new Padding(8, 4, 8, 4);
+            lblStatus.Padding = new Padding(S(8), S(4), S(8), S(4));
             status.Controls.Add(lblStatus);
             leftCol.Controls.Add(status, 0, 1);
 
@@ -367,7 +384,7 @@ namespace Image_Checker.WinForm
             };
             right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 186f));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, S(186)));
             right.Controls.Add(BuildImageCard(), 0, 0);
             right.Controls.Add(BuildCorrectionCard(), 0, 1);
             content.Controls.Add(right, 1, 0);
@@ -382,8 +399,8 @@ namespace Image_Checker.WinForm
             {
                 Dock = DockStyle.Fill,
                 Title = "Selected image",
-                Padding = new Padding(12, 54, 12, 10),
-                Margin = new Padding(0, 0, 0, 10)
+                Padding = new Padding(S(12), S(54), S(12), S(10)),
+                Margin = new Padding(0, 0, 0, S(10))
             };
             pictureBox.Dock = DockStyle.Fill;
             pictureBox.BackColor = AppTheme.Ink;
@@ -391,19 +408,19 @@ namespace Image_Checker.WinForm
 
             lblInfo.Dock = DockStyle.Bottom;
             lblInfo.AutoSize = false;
-            lblInfo.Height = 38;
+            lblInfo.Height = S(38);
             lblInfo.BackColor = AppTheme.Surface;
             lblInfo.ForeColor = AppTheme.Muted;
             lblInfo.Font = AppTheme.Body(9f);
             lblInfo.TextAlign = ContentAlignment.MiddleLeft;
-            lblInfo.Padding = new Padding(2, 4, 2, 0);
+            lblInfo.Padding = new Padding(S(2), S(4), S(2), 0);
 
             lblSingleImageResult.Dock = DockStyle.Top;               // hidden until a single image is predicted
             lblSingleImageResult.AutoSize = false;
-            lblSingleImageResult.Height = 48;
+            lblSingleImageResult.Height = S(48);
             lblSingleImageResult.Font = AppTheme.Body(10.5f, FontStyle.Bold);
             lblSingleImageResult.TextAlign = ContentAlignment.MiddleLeft;
-            lblSingleImageResult.Padding = new Padding(10, 0, 8, 0);
+            lblSingleImageResult.Padding = new Padding(S(10), 0, S(8), 0);
 
             card.Controls.Add(pictureBox);                           // fill first, then bottom, then top
             card.Controls.Add(lblInfo);
@@ -417,27 +434,27 @@ namespace Image_Checker.WinForm
             {
                 Dock = DockStyle.Fill,
                 Title = "Correct a result",
-                Padding = new Padding(12, 54, 12, 10),
+                Padding = new Padding(S(12), S(54), S(12), S(10)),
                 Margin = new Padding(0)
             };
 
             lblCorrectionCount.Dock = DockStyle.Top;
             lblCorrectionCount.AutoSize = false;
-            lblCorrectionCount.Height = 30;
+            lblCorrectionCount.Height = S(30);
             lblCorrectionCount.Font = AppTheme.Body(9.5f, FontStyle.Bold);
             lblCorrectionCount.TextAlign = ContentAlignment.MiddleLeft;
-            lblCorrectionCount.Padding = new Padding(8, 0, 0, 0);
+            lblCorrectionCount.Padding = new Padding(S(8), 0, 0, 0);
 
             tlpCorrect.Dock = DockStyle.Top;
-            tlpCorrect.Height = 50;                                  // 44px controls + 6px gap below
-            tlpCorrect.Padding = new Padding(0, 0, 0, 6);
+            tlpCorrect.Height = S(50);                               // 44px controls + 6px gap below
+            tlpCorrect.Padding = new Padding(0, 0, 0, S(6));
             tlpCorrect.Margin = new Padding(0);
             cbCorrection.Font = AppTheme.Body(10f);
             ButtonSkin.Apply(btnCorrect, ButtonSkin.Kind.Warning);
 
             lblSelectLabel.Dock = DockStyle.Top;
             lblSelectLabel.AutoSize = false;
-            lblSelectLabel.Height = 22;
+            lblSelectLabel.Height = S(22);
             lblSelectLabel.ForeColor = AppTheme.Muted;
             lblSelectLabel.Font = AppTheme.Body(9f);
             lblSelectLabel.TextAlign = ContentAlignment.MiddleLeft;
@@ -454,7 +471,7 @@ namespace Image_Checker.WinForm
             {
                 Dock = DockStyle.Fill,
                 Title = "Update the model",
-                Padding = new Padding(10, 46, 10, 10),
+                Padding = new Padding(S(10), S(48), S(10), S(10)),
                 Margin = new Padding(0)
             };
 
@@ -464,8 +481,8 @@ namespace Image_Checker.WinForm
                 var wrap = new Panel
                 {
                     Dock = DockStyle.Top,
-                    Height = 38 + bottomGap,
-                    Padding = new Padding(0, 0, 0, bottomGap),
+                    Height = S(38 + bottomGap),
+                    Padding = new Padding(0, 0, 0, S(bottomGap)),
                     BackColor = AppTheme.Surface
                 };
                 b.MinimumSize = Size.Empty;
@@ -481,7 +498,7 @@ namespace Image_Checker.WinForm
 
             progressBar.Dock = DockStyle.Bottom;
             progressBar.MinimumSize = Size.Empty;
-            progressBar.Height = 10;
+            progressBar.Height = S(10);
 
             // Add bottom-to-top for Dock.Top stacking (last added appears on top)
             card.Controls.Add(retrainWrap);
