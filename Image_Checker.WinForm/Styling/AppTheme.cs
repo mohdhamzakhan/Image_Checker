@@ -3,19 +3,34 @@ using System.Drawing.Text;
 
 namespace Image_Checker.WinForm.Styling;
 
-/// <summary>Colours, fonts and small drawing helpers shared with the Noise Checker design (dark ink + teal).</summary>
+/// <summary>
+/// Colours, fonts and drawing helpers of the Noise Checker design (dark ink + teal, white cards).
+/// REPLACES the AppTheme.cs of the earlier package: everything that was in it is still here.
+/// </summary>
 internal static class AppTheme
 {
+    // surfaces
     public static readonly Color Ink = Color.FromArgb(15, 23, 42);
     public static readonly Color InkSoft = Color.FromArgb(30, 41, 59);
     public static readonly Color InkLine = Color.FromArgb(51, 65, 85);
     public static readonly Color InkText = Color.FromArgb(148, 163, 184);
+    public static readonly Color Page = Color.FromArgb(241, 245, 249);
+    public static readonly Color Surface = Color.White;
     public static readonly Color Line = Color.FromArgb(226, 232, 240);
+
+    // text
     public static readonly Color Text = Color.FromArgb(15, 23, 42);
     public static readonly Color Muted = Color.FromArgb(100, 116, 139);
+
+    // colours that always mean the same thing
     public static readonly Color Accent = Color.FromArgb(13, 148, 136);
     public static readonly Color AccentBright = Color.FromArgb(45, 212, 191);
+    public static readonly Color Ok = Color.FromArgb(22, 163, 74);
+    public static readonly Color Ng = Color.FromArgb(220, 38, 38);
     public static readonly Color Danger = Color.FromArgb(220, 38, 38);
+    public static readonly Color Review = Color.FromArgb(217, 119, 6);
+    public static readonly Color Info = Color.FromArgb(37, 99, 235);
+    public static readonly Color Idle = Color.FromArgb(71, 85, 105);
 
     private static readonly HashSet<string> Installed = LoadInstalled();
 
@@ -31,6 +46,7 @@ internal static class AppTheme
     public static readonly string BodyFont = Pick("Segoe UI", "Tahoma");
     public static readonly string DisplayFont = Pick("Bahnschrift", "Segoe UI Semibold", "Segoe UI");
     public static readonly string SymbolFont = Pick("Segoe UI Symbol", "Segoe UI");
+    public static readonly string MonoFont = Pick("Cascadia Mono", "Consolas", "Courier New");
 
     private static readonly Dictionary<string, Font> FontCache = new();
 
@@ -43,6 +59,22 @@ internal static class AppTheme
                 FontCache[key] = f = new Font(family, size, style, GraphicsUnit.Point);
             return f;
         }
+    }
+
+    public static Font Body(float size, FontStyle style = FontStyle.Regular) => F(BodyFont, size, style);
+    public static Font Display(float size, FontStyle style = FontStyle.Bold) => F(DisplayFont, size, style);
+    public static Font Mono(float size) => F(MonoFont, size);
+
+    public static Color Tint(Color c, float t) => Color.FromArgb(
+        c.A, (int)(c.R + (255 - c.R) * t), (int)(c.G + (255 - c.G) * t), (int)(c.B + (255 - c.B) * t));
+
+    public static Color Darken(Color c, float t) => Color.FromArgb(
+        c.A, (int)(c.R * (1 - t)), (int)(c.G * (1 - t)), (int)(c.B * (1 - t)));
+
+    public static void Smooth(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
     }
 
     public static GraphicsPath RoundedRect(RectangleF r, float radius)
@@ -78,7 +110,7 @@ internal static class AppTheme
         float legTop = sy + sh / 2;
         g.DrawLine(pen, sx, legTop, sx, body.Y);
         if (!open) g.DrawLine(pen, sx + sw, legTop, sx + sw, body.Y);
-        else g.DrawLine(pen, sx + sw, legTop, sx + sw, legTop + h * 0.07f);   // right leg lifted = open
+        else g.DrawLine(pen, sx + sw, legTop, sx + sw, legTop + h * 0.07f);
         g.SmoothingMode = old;
     }
 }
