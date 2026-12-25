@@ -102,6 +102,7 @@ namespace Image_Checker.WinForm
             LoadConfiguration();
 
             _usbLight = new UsbLightController();
+            ApplyNoiseCheckerLayout();      // <-- new, last
         }
 
         private const float OK_NG_BELOW = 0.50f;     // OK score below this           -> NG

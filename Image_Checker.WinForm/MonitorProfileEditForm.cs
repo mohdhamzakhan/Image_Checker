@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
 
 namespace Image_Checker.WinForm
 {
@@ -22,6 +23,7 @@ namespace Image_Checker.WinForm
             BuildLayout();
             LoadValues();
             UpdatePreview();
+            FormSkin.Apply(this, "Monitor Folder", "Folder, date format and model");
         }
 
         private void BuildLayout()

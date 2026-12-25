@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Image_Checker.WinForm.Styling;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -29,6 +30,7 @@ namespace Image_Checker.WinForm
             LoadCorrections();
             UpdateStats();
             cboFilterLabel.SelectedIndex = 0;
+            FormSkin.Apply(this, "Manage Corrections", "Review the corrected images before they are used");
         }
 
         #region Data Loading

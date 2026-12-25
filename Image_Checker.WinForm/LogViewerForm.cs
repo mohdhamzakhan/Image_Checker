@@ -30,6 +30,7 @@
 //  ThresholdAndTimeFilter.cs). If you did not add B1, delete the "ScannedAt = r.Time," line below.
 // =====================================================================================
 
+using Image_Checker.WinForm.Styling;
 using System.Data;
 using System.Diagnostics;
 using System.Globalization;
@@ -115,6 +116,7 @@ namespace Image_Checker.WinForm
             LoadSources();
             WireEvents();
             LoadDay();
+            FormSkin.Apply(this, "Log Viewer", "Saved predictions by date");
         }
 
         // ─────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
-﻿using System.Diagnostics;
+﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
+using System.Diagnostics;
 using System.Drawing.Imaging;
-using Image_Checker.Services;
 
 namespace Image_Checker.WinForm
 {
@@ -68,6 +69,7 @@ namespace Image_Checker.WinForm
 
             Shown += async (_, _) => { if (_profiles.Count > 0 || File.Exists(txtLog.Text)) await ShowDayAsync(); };
             FormClosing += (_, _) => _cts?.Cancel();
+            FormSkin.Apply(this, "Daily Report", "Images checked per shift");
         }
 
         // ══════════════════════════════════════════════════════════════

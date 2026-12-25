@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
 using System.ComponentModel;
 
 namespace Image_Checker.WinForm
@@ -18,6 +19,7 @@ namespace Image_Checker.WinForm
             _profiles = new BindingList<MonitorProfile>(existing.ToList());
             BuildLayout();
             grdProfiles.DataSource = _profiles;
+            FormSkin.Apply(this, "Monitor Folders", "The folders and models that are watched");
         }
 
         // ── Layout ────────────────────────────────────────────────────

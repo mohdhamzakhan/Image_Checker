@@ -1,4 +1,6 @@
-﻿using System;
+﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -8,7 +10,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Image_Checker.Services;
 
 namespace Image_Checker.WinForm
 {
@@ -86,6 +87,7 @@ namespace Image_Checker.WinForm
             Load += (s, e) => StartWork();
             FormClosing += (s, e) => _cts.Cancel();
             FormClosed += (s, e) => ReleaseImages();
+            FormSkin.Apply(this, "Why this answer?", "What the model looked at");
         }
 
         // ─────────────────────────────────────────────────────────────────

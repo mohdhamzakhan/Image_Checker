@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Image_Checker.WinForm.Styling;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -114,6 +115,7 @@ namespace Image_Checker.WinForm
 
             AcceptButton = btnOk;
             CancelButton = btnCancel;
+            FormSkin.Apply(this, "Fine-tune settings", "How strongly the model is updated");
         }
     }
 }

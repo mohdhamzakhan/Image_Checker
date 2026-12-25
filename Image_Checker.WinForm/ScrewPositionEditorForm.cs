@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
 using System.Text.Json;
 
 namespace Image_Checker.WinForm
@@ -28,6 +29,7 @@ namespace Image_Checker.WinForm
         {
             BuildLayout();
             WireEvents();
+            FormSkin.Apply(this, "Screw Positions", "Where each screw is checked");
         }
 
         // ── Layout ────────────────────────────────────────────────

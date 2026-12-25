@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
 
 namespace Image_Checker.WinForm
 {
@@ -34,6 +35,7 @@ namespace Image_Checker.WinForm
             BuildLayout();
             cmbMatch.SelectedIndex = 1;
             if (!string.IsNullOrEmpty(startFolder)) txtFolder.Text = startFolder;
+            FormSkin.Apply(this, "Remove Duplicate Images", "Find identical images and keep one");
         }
 
         // ══════════════════════════════════════════════════════════════

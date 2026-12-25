@@ -1,4 +1,5 @@
 ﻿using Image_Checker.Services;
+using Image_Checker.WinForm.Styling;
 using Microsoft.ML;
 using System;
 using System.Collections.Generic;
@@ -39,6 +40,7 @@ namespace Image_Checker.WinForm
             numRoiW.ValueChanged += RoiSizeChanged;
             numRoiH.ValueChanged += RoiSizeChanged;
             SyncImageSizeWithRoi();
+            FormSkin.Apply(this, "Build New Model", "Prepare the data, train and compare the models");
         }
 
 
