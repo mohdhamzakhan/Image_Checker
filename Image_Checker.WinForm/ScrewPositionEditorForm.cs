@@ -6,7 +6,7 @@ namespace Image_Checker.WinForm
 {
     public class ScrewPositionEditorForm : Form
     {
-        private const int OuterMargin = 16, InnerPad = 8, ControlHeight = 30, Handle = 10;
+        private const int OuterMargin = 16, InnerPad = 8, ControlHeight = 38, Handle = 10;
         private enum Mode { None, Draw, Move, Resize }
 
         private readonly Panel pnlCanvas = new();
@@ -30,14 +30,16 @@ namespace Image_Checker.WinForm
             BuildLayout();
             WireEvents();
             FormSkin.Apply(this, "Screw Positions", "Where each screw is checked");
+            StyleButtons(); // Applied after FormSkin so button hierarchy and DPI-safe sizes are preserved
         }
 
         // ── Layout ────────────────────────────────────────────────
         private void BuildLayout()
         {
             Text = "Screw Positions";
-            Size = new Size(1100, 700);
-            MinimumSize = new Size(900, 560);
+            var workArea = Screen.FromControl(this).WorkingArea;
+            Size = new Size(Math.Min(1100, workArea.Width), Math.Min(700, workArea.Height));
+            MinimumSize = new Size(Math.Min(920, workArea.Width), Math.Min(560, workArea.Height));
             StartPosition = FormStartPosition.CenterParent;
 
             var tblMain = new TableLayoutPanel
@@ -52,10 +54,16 @@ namespace Image_Checker.WinForm
 
             var tblContent = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
             tblContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            tblContent.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
+            tblContent.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 290));
 
             // Canvas
-            var grpImage = new GroupBox { Text = "Sample photo (drag to draw a box around each screw)", Dock = DockStyle.Fill, Padding = new Padding(InnerPad) };
+            var grpImage = new GroupBox
+            {
+                Text = "Sample photo (drag to draw a box around each screw)",
+                Dock = DockStyle.Fill,
+                Padding = new Padding(InnerPad),
+                Margin = new Padding(0, 0, InnerPad, 0)
+            };
             pnlCanvas.Dock = DockStyle.Fill;
             pnlCanvas.BackColor = Color.FromArgb(40, 40, 40);
             typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
@@ -63,7 +71,13 @@ namespace Image_Checker.WinForm
             grpImage.Controls.Add(pnlCanvas);
 
             // Right side
-            var grpPos = new GroupBox { Text = "Positions", Dock = DockStyle.Fill, Padding = new Padding(InnerPad) };
+            var grpPos = new GroupBox
+            {
+                Text = "Positions",
+                Dock = DockStyle.Fill,
+                Padding = new Padding(InnerPad),
+                Margin = new Padding(0)
+            };
             var tblPos = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
             tblPos.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             for (int i = 0; i < 5; i++) tblPos.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -73,23 +87,37 @@ namespace Image_Checker.WinForm
 
             var lblName = new Label { Text = "Name of selected", AutoSize = true, Margin = new Padding(0, InnerPad, 0, 6) };
             txtName.Dock = DockStyle.Top;
+
             btnDelete.Text = "Delete selected";
             btnDelete.Dock = DockStyle.Top;
             btnDelete.Height = ControlHeight;
             btnDelete.Margin = new Padding(0, InnerPad, 0, 0);
 
-            var tblSize = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, InnerPad, 0, 0) };
+            var tblSize = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 2,
+                Margin = new Padding(0, InnerPad, 0, 0)
+            };
             tblSize.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             tblSize.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             tblSize.Controls.Add(new Label { Text = "Train width", AutoSize = true }, 0, 0);
             tblSize.Controls.Add(new Label { Text = "Train height", AutoSize = true }, 1, 0);
             foreach (var n in new[] { numWidth, numHeight })
-            { n.Minimum = 32; n.Maximum = 512; n.Value = 128; n.Dock = DockStyle.Fill; n.Margin = new Padding(0, 6, InnerPad, 0); }
+            {
+                n.Minimum = 32;
+                n.Maximum = 512;
+                n.Value = 128;
+                n.Dock = DockStyle.Fill;
+                n.Margin = new Padding(0, 6, InnerPad, 0);
+            }
             tblSize.Controls.Add(numWidth, 0, 1);
             tblSize.Controls.Add(numHeight, 1, 1);
 
             lblInfo.AutoSize = true;
-            lblInfo.MaximumSize = new Size(250, 0);
+            lblInfo.MaximumSize = new Size(260, 0);
             lblInfo.Margin = new Padding(0, InnerPad, 0, 0);
             lblInfo.Text = "Open a photo, then drag on it.\nClick a box to select / move it.\nDrag its bottom-right square to resize.";
 
@@ -104,31 +132,83 @@ namespace Image_Checker.WinForm
             tblContent.Controls.Add(grpImage, 0, 0);
             tblContent.Controls.Add(grpPos, 1, 0);
 
-            // Footer (right aligned)
-            var pnlFooter = new FlowLayoutPanel
+            // Footer: file actions grouped on the left, primary save/apply/close on the right
+            var tblFooter = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 12, 0, 0),
+                Padding = new Padding(0)
+            };
+            tblFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            tblFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+
+            var pnlLeftActions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoSize = true,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            btnOpen.Text = "Open photo…";
+            btnLoad.Text = "Load JSON…";
+            pnlLeftActions.Controls.AddRange(new Control[] { btnOpen, btnLoad });
+
+            var pnlRightActions = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false,
                 AutoSize = true,
-                Padding = new Padding(0, InnerPad, 0, 0)
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
-            Style(btnClose, "Close", 90);
-            Style(btnApply, "Apply to model…", 130);
-            Style(btnSave, "Save positions.json…", 160);
-            Style(btnLoad, "Load positions.json…", 160);
-            Style(btnOpen, "Open photo…", 110);
-            pnlFooter.Controls.AddRange(new Control[] { btnClose, btnApply, btnSave, btnLoad, btnOpen });
+            btnClose.Text = "Close";
+            btnApply.Text = "Apply to model…";
+            btnSave.Text = "Save JSON…";
+            pnlRightActions.Controls.AddRange(new Control[] { btnClose, btnApply, btnSave });
+
+            tblFooter.Controls.Add(pnlLeftActions, 0, 0);
+            tblFooter.Controls.Add(pnlRightActions, 1, 0);
 
             tblMain.Controls.Add(tblContent, 0, 0);
-            tblMain.Controls.Add(pnlFooter, 0, 1);
+            tblMain.Controls.Add(tblFooter, 0, 1);
             Controls.Add(tblMain);
         }
 
-        private static void Style(Button b, string text, int width)
+        // Applies consistent ButtonSkin hierarchy and calculates DPI-safe widths so text never clips
+        private void StyleButtons()
         {
-            b.Text = text;
+            ButtonSkin.Apply(btnSave, ButtonSkin.Kind.Primary);
+            ButtonSkin.Apply(btnApply, ButtonSkin.Kind.Ink);
+            ButtonSkin.Apply(btnDelete, ButtonSkin.Kind.Warning);
+
+            btnDelete.Height = ControlHeight;
+            btnDelete.MinimumSize = Size.Empty;
+
+            SizeFooterButton(btnOpen, minWidth: 126, rightMargin: InnerPad);
+            SizeFooterButton(btnLoad, minWidth: 126, rightMargin: 0);
+
+            SizeFooterButton(btnSave, minWidth: 126, leftMargin: InnerPad);
+            SizeFooterButton(btnApply, minWidth: 150, leftMargin: InnerPad);
+            SizeFooterButton(btnClose, minWidth: 96, leftMargin: InnerPad);
+        }
+
+        private static void SizeFooterButton(Button b, int minWidth, int leftMargin = 0, int rightMargin = 0)
+        {
+            b.AutoSize = false;
+            b.MinimumSize = Size.Empty;
+            b.Padding = new Padding(12, 0, 12, 0);
+            b.Margin = new Padding(leftMargin, 0, rightMargin, 0);
+
+            // Measure actual rendered text width so scaling (125%/150% DPI) never truncates labels
+            int textWidth = TextRenderer.MeasureText(b.Text, b.Font).Width;
+            int width = Math.Max(minWidth, textWidth + 36);
             b.Size = new Size(width, ControlHeight);
-            b.Margin = new Padding(InnerPad, 0, 0, 0);
         }
 
         private void WireEvents()
